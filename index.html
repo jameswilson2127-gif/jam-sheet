@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Jam sheet</title>
+<meta name="claude:search" content="A hands-free guitar jam screen. It listens to people singing, works out the song, and shows the lyrics with easy open chords above the words, scrolling along with the singers. Cherry-red stage display with large type, chord diagrams and a capo hint. Like a self-turning songbook or karaoke screen for guitarists.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Mukta:wght@400;600;700&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#6d0f20;--deep:#4d0815;--ink:#fff4e8;--dim:#e3a9ac;--hot:#8ff0d0;--on:#06281f}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 Mukta,"Noto Sans",system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden}
+button,input,select{font:inherit;color:inherit;min-height:44px;border-radius:8px}
+button{border:0;background:var(--deep);padding:6px 16px;font-weight:600;cursor:pointer}
+button.go{background:var(--hot);color:var(--on)}
+:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+[hidden]{display:none!important}
+.c{font-family:"Barlow Condensed","Arial Narrow",sans-serif;font-weight:700}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+
+<style>
+header{display:flex;gap:10px;align-items:center;padding:10px 16px;background:var(--deep)}
+#name{flex:1}#title{font-weight:700;font-size:20px;line-height:1.15;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#status{font-size:15px;color:var(--dim)}
+header button{background:var(--bg)}
+</style>
+<header><div id="name"><div id="title">Jam sheet</div><div id="status" role="status">Ready</div></div>
+<button id="wrong" hidden>Wrong song</button><button id="setb">Setup</button></header>
+
+<style>
+#idle{flex:1;display:flex;flex-direction:column;overflow-y:auto}
+#strings{width:100%;height:42%;min-height:200px;flex:none;display:block;background:var(--deep)}
+#hello{padding:24px 16px 32px;max-width:760px;width:100%;margin:0 auto}
+#hello h1{font-size:clamp(32px,7vw,52px);line-height:1.05;margin:0 0 10px;font-weight:700;text-wrap:balance}
+#hello p{margin:0 0 18px;max-width:60ch}
+#acts{display:flex;flex-wrap:wrap;gap:10px}#acts button{min-height:56px;padding:8px 24px;font-size:18px}
+#heard{min-height:27px;color:var(--hot);font-weight:600}
+</style>
+<main id="idle"><svg id="strings" aria-hidden="true" preserveAspectRatio="none"></svg>
+<div id="hello"><h1 id="big">Sing. The song sheet finds itself.</h1>
+<p id="sub">Tap start once and put the phone where the guitarist can see it. After that nobody has to touch it, even when the song changes.</p>
+<p id="heard"></p>
+<div id="acts"><button class="go" id="start">Start listening</button><button id="demo">Play a demo</button></div></div></main>
+
+<style>
+#sheet{flex:1;overflow-y:auto;padding:24px 16px 50vh;scrollbar-width:none}
+#lines{max-width:1100px;margin:0 auto;font-size:calc(var(--z,1)*clamp(23px,4.6vw,46px))}
+.l{padding:.12em 0 .22em;color:var(--dim);line-height:1.15;transition:color .25s}
+.l.now{color:var(--ink);font-weight:700}
+.l.past{opacity:.75}
+.w{display:inline-flex;flex-direction:column;margin-inline-end:.28em;vertical-align:bottom}
+.w b{font:700 .86em/1.1 "Barlow Condensed","Arial Narrow",sans-serif;color:var(--hot);min-height:1.1em;padding-inline-end:.2em}
+.nochord .w b{display:none}
+#dock{background:var(--deep);padding:8px 16px calc(8px + env(safe-area-inset-bottom,0px));display:flex;gap:14px;align-items:center}
+#shapes{display:flex;gap:6px;overflow-x:auto;flex:1;scrollbar-width:none}
+.sh{flex:none;width:66px;text-align:center;border-radius:8px;padding:4px 0 2px;color:var(--ink)}
+.sh span{font-size:23px;line-height:1}.sh svg{width:52px;height:56px;display:block;margin:2px auto 0}
+.sh.on{background:var(--hot);color:var(--on)}
+#capo{flex:none;text-align:center}#capo .c{font-size:25px;line-height:1.1}#capo small{display:block;font-size:13px;color:var(--dim);max-width:104px;line-height:1.2}
+#capo div{display:flex;gap:4px;justify-content:center;margin-top:4px}#capo button{width:44px;padding:0;background:var(--bg);font-size:20px}
+@media(max-height:480px){.sh svg{display:none}#capo small{display:none}}
+</style>
+<main id="sheet" hidden><div id="lines"></div></main>
+<footer id="dock" hidden><div id="shapes"></div><div id="capo"><span class="c" id="capot">No capo</span><small id="capow"></small><div><button id="cm" aria-label="Capo down">−</button><button id="cp" aria-label="Capo up">+</button></div></div></footer>
+
+<style>
+dialog{border:0;border-radius:14px;background:var(--ink);color:#2c0a10;width:min(560px,calc(100vw - 24px));max-height:90vh;padding:20px;overflow-y:auto}
+dialog::backdrop{background:#2a040bcc}dialog h2{margin:0 0 12px;font-size:26px;line-height:1.1}
+dialog label{display:block;font-weight:600;margin-top:16px}dialog input,dialog select{width:100%;border:2px solid #b98188;background:#fff;color:#2c0a10;padding:6px 12px;font-size:16px}
+dialog p{margin:4px 0 0;font-size:15px;color:#6b3a42}dialog a{color:#8a1229}
+dialog .row{display:flex;gap:8px;margin-top:4px}dialog .row button{flex:none}
+dialog button{color:#fff4e8}dialog button.go{color:var(--on)}#done{margin-top:20px;width:100%}
+#found{margin-top:8px;display:grid;gap:6px}#found button{text-align:start;line-height:1.25}
+</style>
+<dialog id="set"><h2>Setup</h2>
+<label for="key">Gemini API key</label><input id="key" type="password" autocomplete="off" spellcheck="false">
+<p>Identifies the song from the singing and works out chords. Stays in this browser. Get one at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>. Without it you get lyrics only, for songs whose title is in the words being sung.</p>
+<label for="lang">Mostly singing in</label><select id="lang"><option value="hi-IN">Hindi</option><option value="en-IN">English</option><option value="pa-IN">Punjabi</option><option value="ur-IN">Urdu</option><option value="bn-IN">Bengali</option><option value="mr-IN">Marathi</option><option value="ta-IN">Tamil</option><option value="te-IN">Telugu</option></select>
+<label for="size">Lyric size</label><select id="size"><option value=".8">Small</option><option value="1">Normal</option><option value="1.25">Large</option><option value="1.5">Extra large</option></select>
+<label for="q">Pick a song yourself</label><div class="row"><input id="q" placeholder="Song and artist"><button id="qb">Search</button></div><div id="found"></div>
+<button class="go" id="done">Done</button></dialog>
+
+<script id="engine">
+// ---------- Music and text matching (no DOM) ----------
+const NOTE={C:0,D:2,E:4,F:5,G:7,A:9,B:11}, NAME=['C','C#','D','Eb','E','F','F#','G','Ab','A','Bb','B'];
+const mod=n=>((n%12)+12)%12;
+// Any chord name -> {r: pitch class, m: minor}. Sevenths, sus and slash basses are dropped to keep it easy.
+function parseChord(s){
+  const x=/^([A-G])([#b♯♭]?)([^/]*)/.exec(String(s).trim()); if(!x) return null;
+  const r=mod(NOTE[x[1]]+(/[#♯]/.test(x[2])?1:x[2]?-1:0)), q=x[3];
+  if(/^(dim|°|o|m7b5|ø)/.test(q)) return {r:mod(r-4),m:false};      // vii° plays as V7
+  return {r,m:/^(m(?!aj)|min|-)/.test(q)};
+}
+// Open shapes, low E to high e. x = muted.
+const SHAPES={'0':['C','x32010',0],'2':['D','xx0232',0],'4':['E','022100',0],'7':['G','320003',0],'9':['A','x02220',0],
+ '5':['Fmaj7','xx3210',1],'11':['B7','x21202',1],'9m':['Am','x02210',0],'2m':['Dm','xx0231',.3],'4m':['Em','022000',0],'11m':['Bm7','x20202',1]};
+function shape(c){
+  const k=c.r+(c.m?'m':''); if(SHAPES[k]) return SHAPES[k];
+  const e=mod(c.r-4), a=mod(c.r-9), t=(f,p)=>[...p].map(d=>+d+f).join(',');  // movable barre fallback
+  return [NAME[c.r]+(c.m?'m':''), e<=a?t(e,c.m?'022000':'022100'):'x,'+t(a,c.m?'02210':'02220'),5];
+}
+// Pick the transposition that needs the fewest hard shapes and a sensible capo.
+function arrange(chords,shift=0){
+  const n={}; for(const s of chords){const c=parseChord(s); if(c){const k=c.r+(c.m?'m':'');n[k]=(n[k]||0)+1}}
+  const tot=Object.values(n).reduce((a,b)=>a+b,0)||1; let best=null;
+  for(let t=0;t<12;t++){
+    const capo=mod(shift-t); let cost=capo*.06+(capo>7?3:0);
+    for(const k in n){const c={r:mod(parseInt(k)+t),m:k.endsWith('m')}; cost+=shape(c)[2]*(n[k]/tot+.08)}
+    if(!best||cost<best.cost-1e-9) best={t,capo,cost};
+  }
+  return best;
+}
+// Compare where the singers are pitched with the key of the song. Returns semitones up from the record, or null.
+function sungShift(hist,key){
+  const c=parseChord(key), tot=hist.reduce((a,b)=>a+b,0); if(!c||tot<150) return null;
+  const P=c.m?[6.3,2.7,3.5,5.4,2.6,3.5,2.5,4.8,4,2.7,3.3,3.2]:[6.4,2.2,3.5,2.3,4.4,4.1,2.5,5.2,2.4,3.7,2.3,2.9];
+  const mp=P.reduce((a,b)=>a+b)/12, mh=tot/12, s=[];
+  for(let r=0;r<12;r++){let xy=0,xx=0,yy=0;for(let i=0;i<12;i++){const x=hist[mod(i+r)]-mh,y=P[i]-mp;xy+=x*y;xx+=x*x;yy+=y*y}s.push([xy/Math.sqrt(xx*yy||1),r])}
+  s.sort((a,b)=>b[0]-a[0]); return s[0][0]>.65&&s[0][0]-s[1][0]>.08?mod(s[0][1]-c.r):null;
+}
+// Sung pitch by autocorrelation on 16 kHz audio; pitch class or -1.
+function pitch(b){
+  let e=0;for(const v of b)e+=v*v; if(e/b.length<1e-4) return -1;
+  const N=b.length-200, r=[]; let top=0;
+  for(let l=0;l<=200;l++){let s=0,p=0;for(let i=0;i<N;i+=2){s+=b[i]*b[i+l];p+=b[i]*b[i]+b[i+l]*b[i+l]}r[l]=2*s/(p||1)}
+  let l=16;while(l<200&&r[l]>.5)l++; for(let i=l;i<200;i++)top=Math.max(top,r[i]); if(top<.8) return -1;
+  for(let i=Math.max(l,17);i<200;i++) if(r[i]>top*.93&&r[i]>=r[i-1]&&r[i]>=r[i+1]){
+    const d=(r[i-1]-r[i+1])/(2*(r[i-1]-2*r[i]+r[i+1])||1); return mod(Math.round(12*Math.log2(16000/(i+d)/440)+9));}
+  return -1;
+}
+// Indic scripts share one layout, so one table (by offset in the block) romanises Hindi, Punjabi, Bengali, Gujarati...
+const IND={5:'a',6:'a',7:'i',8:'i',9:'u',10:'u',11:'ri',15:'e',16:'ai',19:'o',20:'au',21:'k',22:'kh',23:'g',24:'gh',25:'n',26:'ch',27:'chh',28:'j',29:'jh',30:'n',31:'t',32:'th',33:'d',34:'dh',35:'n',36:'t',37:'th',38:'d',39:'dh',40:'n',42:'p',43:'ph',44:'b',45:'bh',46:'m',47:'y',48:'r',49:'r',50:'l',51:'l',53:'v',54:'sh',55:'sh',56:'s',57:'h',62:'a',63:'i',64:'i',65:'u',66:'u',67:'ri',71:'e',72:'ai',75:'o',76:'au',88:'k',89:'kh',90:'g',91:'z',92:'d',93:'dh',94:'f',1:'n',2:'n',112:'n'};
+function roman(s){
+  s=String(s).normalize('NFC'); let out='',open=false;
+  const isI=c=>c>=0x900&&c<0xD80;
+  for(let i=0;i<s.length;i++){
+    const c=s.charCodeAt(i); if(!isI(c)){open=false;out+=s[i];continue}
+    const o=(c-0x900)%128, cons=(o>=21&&o<=57)||(o>=88&&o<=94), vow=o>=62&&o<=76;
+    if(o===77||vow){open=false; if(vow)out+=IND[o]||'';continue}
+    if(o===60||o===113){continue}
+    if(open&&(cons||o===1||o===2||o===112)) out+='a';
+    out+=IND[o]||''; open=cons;
+  }
+  return out;
+}
+const key=w=>roman(w).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^\p{L}\p{N}]/gu,'')
+  .replace(/ph/g,'f').replace(/([bcdgjkt])h/g,'$1').replace(/sh/g,'s').replace(/w/g,'v').replace(/z/g,'j').replace(/q/g,'k').replace(/ck/g,'k')
+  .replace(/ee|ii|y$/g,'i').replace(/oo/g,'u').replace(/(.)\1+/g,'$1').replace(/(.{2,})[aeiou]n$/,'$1');
+const keys=s=>String(s).split(/\s+/).map(key).filter(Boolean);
+const simC=new Map();
+function sim(a,b){
+  if(a===b) return 1; if(Math.abs(a.length-b.length)>3) return 0;
+  const k=a+' '+b; let v=simC.get(k); if(v!==undefined) return v;
+  let p=[...Array(b.length+1).keys()];
+  for(let i=1;i<=a.length;i++){const q=[i];for(let j=1;j<=b.length;j++)q[j]=Math.min(q[j-1]+1,p[j]+1,p[j-1]+(a[i-1]===b[j-1]?0:/[aeiou]/.test(a[i-1])&&/[aeiou]/.test(b[j-1])?.4:1));p=q}
+  v=1-p[b.length]/Math.max(a.length,b.length); if(simC.size>60000)simC.clear(); simC.set(k,v); return v;
+}
+// Where in the lyrics (array of keys) do the heard words end? score 0..1, hits = words matched.
+function locate(heard,ly,bias){
+  const m=heard.length,n=ly.length; if(!m||!n) return {score:0,end:-1,hits:0};
+  let P=Array.from({length:n+1},()=>[0,0]);
+  for(let i=1;i<=m;i++){const Q=[[-.25*i,0]];
+    for(let j=1;j<=n;j++){const s=sim(heard[i-1],ly[j-1]), ok=s>=.62;
+      let b=[P[j-1][0]+(ok?s:-.3),P[j-1][1]+(ok?1:0)];
+      if(P[j][0]-.25>b[0]) b=[P[j][0]-.25,P[j][1]]; if(Q[j-1][0]-.3>b[0]) b=[Q[j-1][0]-.3,Q[j-1][1]]; Q[j]=b}
+    P=Q}
+  let r={score:0,end:-1,hits:0,v:-9};
+  for(let j=1;j<=n;j++){const v=P[j][0]/m-(bias?bias(j-1):0); if(v>r.v+1e-9) r={v,score:Math.max(0,P[j][0]/m),end:j-1,hits:P[j][1]}}
+  return r;
+}
+function parseLyrics(rec){
+  const L=[]; const src=rec.syncedLyrics||rec.plainLyrics||'';
+  for(const raw of src.split(/\r?\n/)){
+    const ts=[...raw.matchAll(/\[(\d+):(\d+(?:\.\d+)?)\]/g)], text=raw.replace(/\[[^\]]*\]|<[^>]*>/g,'').trim();
+    if(!text||/^[♪♫\s]+$/.test(text)) continue;
+    if(ts.length) for(const t of ts) L.push({t:+t[1]*60+ +t[2],text}); else L.push({t:null,text});
+  }
+  if(rec.syncedLyrics) L.sort((a,b)=>a.t-b.t);
+  return L;
+}
+class Tracker{
+  constructor(lines){this.lines=lines;this.w=[];this.at=[];lines.forEach((l,i)=>{const k=keys(l.text);k.forEach((x,j)=>{this.w.push(x);this.at.push([i,(j+1)/k.length])})});
+    this.timed=lines.every(l=>l.t!=null);this.line=0;this.match=0;this.anchor=null}
+  hear(text,now){ // returns true when the words fit this song
+    const h=keys(text).slice(-8); if(h.length<2) return null;
+    const r=locate(h,this.w,j=>{const d=this.at[j][0]-this.match;return d<0?Math.min(.25,.05-d*.02):Math.min(.2,d*.015)});
+    if(r.end<0||r.score<.45||r.hits<2) return false;
+    const [ln,f]=this.at[r.end], d=ln-this.match;
+    if((d<-1||d>6)&&(r.score<.6||r.hits<4)) return false;
+    this.match=ln; this.line=f>.95&&ln<this.lines.length-1?ln+1:ln;
+    if(this.timed){const t=this.lines[ln].t,e=this.lines[ln+1]?.t??t+4;this.anchor={t:t+Math.min(e-t,8)*f+.5,at:now}}
+    return true;
+  }
+  tick(now,cap=2){ // keep moving on the record's timing between recognised phrases
+    if(!this.anchor) return this.line;
+    const t=this.anchor.t+(now-this.anchor.at)/1000; let i=this.line;
+    while(i+1<this.lines.length&&this.lines[i+1].t<=t&&i+1<=this.match+cap) i++;
+    return this.line=i;
+  }
+}
+function wav(f){const b=new ArrayBuffer(44+f.length*2),v=new DataView(b),s=(o,t)=>[...t].forEach((c,i)=>v.setUint8(o+i,c.charCodeAt(0)));
+  s(0,'RIFF');v.setUint32(4,36+f.length*2,true);s(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,16000,true);v.setUint32(28,32000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);s(36,'data');v.setUint32(40,f.length*2,true);
+  f.forEach((x,i)=>v.setInt16(44+i*2,Math.max(-1,Math.min(1,x))*32767,true));return new Uint8Array(b)}
+</script>
+
+<script id="app">
+{
+const $=i=>document.getElementById(i), SR=self.SpeechRecognition||self.webkitSpeechRecognition;
+const preview=!!self.claude;                       // the copy shown inside Claude: no mic, no lyrics lookup
+const store={get(k,d){try{return JSON.parse(localStorage.getItem('jam.'+k))??d}catch{return d}},set(k,v){try{localStorage.setItem('jam.'+k,JSON.stringify(v))}catch{}}};
+const S={mode:'idle',song:null,tr:null,ban:new Map(),capo:0,level:0,run:0,hist:Array(12).fill(0),miss:0,lastHit:0};
+const cfg={key:store.get('key',''),lang:store.get('lang','hi-IN'),size:store.get('size','1')};
+const say=t=>$('status').textContent=t, wait=ms=>new Promise(r=>setTimeout(r,ms));
+
+// ---------- Lyrics: LRCLIB ----------
+async function lrc(p){const r=await fetch('https://lrclib.net/api/search?'+new URLSearchParams(p),{signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error('lyrics '+r.status);const j=await r.json();return Array.isArray(j)?j.filter(x=>!x.instrumental&&(x.syncedLyrics||x.plainLyrics)):[]}
+const tsim=(a,b)=>{const x=keys(a),y=keys(b);if(!x.length||!y.length)return 0;return x.filter(w=>y.some(v=>sim(w,v)>.7)).length/Math.max(x.length,Math.min(y.length,x.length+2))};
+function rank(recs,heard,title,artist){
+  const K=keys(heard), W=[...new Set([6,9,14].map(n=>Math.min(n,K.length)))], seen=new Set();
+  return recs.filter(r=>!(S.ban.get(keys(r.trackName).join(' '))>Date.now())&&!seen.has(r.id)&&seen.add(r.id)).map(r=>{
+    const ly=parseLyrics(r).flatMap(l=>keys(l.text));
+    const m=K.length>2?W.map(n=>locate(K.slice(-n),ly)).sort((a,b)=>b.score*b.hits**.3-a.score*a.hits**.3)[0]:{score:0,hits:0};
+    const t=title?tsim(title,r.trackName):0, a=artist?tsim(artist,r.artistName):0;
+    return {r,m,t,s:m.score*1.2+t*.7+a*.3+(r.syncedLyrics?.15:0)}}).sort((x,y)=>y.s-x.s);
+}
+// ---------- Gemini ----------
+let model=null;
+async function gem(parts){
+  const base='https://generativelanguage.googleapis.com/v1beta/', H={'x-goog-api-key':cfg.key,'content-type':'application/json'};
+  if(!model){try{const j=await(await fetch(base+'models?pageSize=200',{headers:H})).json();
+    model=(j.models||[]).map(m=>m.name.replace('models/','')).map(n=>[n,/^gemini-(\d+(?:\.\d+)?)-flash$/.exec(n)]).filter(x=>x[1]).sort((a,b)=>b[1][1]-a[1][1])[0]?.[0]}catch{}
+    model||='gemini-flash-latest'}
+  const r=await fetch(base+'models/'+model+':generateContent',{method:'POST',headers:H,signal:AbortSignal.timeout(90000),body:JSON.stringify({contents:[{role:'user',parts}],generationConfig:{responseMimeType:'application/json',temperature:.2}})});
+  const j=await r.json().catch(()=>({})); if(!r.ok){const e=Error(j.error?.message||'Gemini '+r.status);e.status=r.status;throw e}
+  const t=(j.candidates?.[0]?.content?.parts||[]).filter(p=>!p.thought).map(p=>p.text||'').join('');
+  return JSON.parse(t.slice(t.indexOf('{'),t.lastIndexOf('}')+1));
+}
+const b64=u=>{let s='';for(let i=0;i<u.length;i+=8192)s+=String.fromCharCode(...u.subarray(i,i+8192));return btoa(s)};
+const identify=pcm=>gem([{inlineData:{mimeType:'audio/wav',data:b64(wav(pcm))}},{text:`People are singing informally, perhaps over a guitar, probably in ${$('lang').selectedOptions[0].text} but any language is possible. Which song is it? Use both words and tune. Reply with JSON only: {"singing":true|false,"heard":"the last few words you can make out, at most 12, in Latin letters","title":"","artist":"original or best known singer","confidence":0.0-1.0,"lang":"BCP-47 tag such as hi-IN"}. If nobody is singing, or you cannot tell, say so with a low confidence; never guess a famous song just to answer.`}]);
+async function getChords(song){
+  const u=[...new Set(song.lines.map(l=>l.text))];
+  const j=await gem([{text:`You are an experienced rhythm guitarist. Song: "${song.title}" by ${song.artist}. Give the chords it is really played with, in the key of that recording, placed on the numbered lyric lines below.\nReply with JSON only: {"key":"Am","lines":{"1":[[0,"Am"],[3,"F"]]}} where each pair is [zero-based index of the word where the chord starts, chord]. Every line starts with a chord on word 0, even if it is held over. Plain chord names only. Do not repeat any lyrics.\n\n`+u.map((t,i)=>i+1+'. '+t).join('\n')}]);
+  const out={}; for(const [n,a] of Object.entries(j.lines||{})) if(u[n-1]&&Array.isArray(a)) out[u[n-1]]=a.filter(p=>Array.isArray(p)&&parseChord(p[1])).map(p=>[Math.max(0,p[0]|0),String(p[1])]);
+  if(!Object.keys(out).length) throw Error('no chords'); return {key:parseChord(j.key)?j.key:Object.values(out)[0][0][1],by:out};
+}
+// ---------- Microphone: raw audio for identifying ----------
+const mic={async on(){
+    if(this.st) return; this.buf=[];this.voiced=0;
+    const st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:true}});
+    this.st=st; const C=this.ctx=new (self.AudioContext||webkitAudioContext)(); await Promise.race([C.resume(),wait(1500)]);
+    const src=C.createMediaStreamSource(st), p=this.p=C.createScriptProcessor(4096,1,1), k=C.sampleRate/16000;
+    p.onaudioprocess=e=>{const x=e.inputBuffer.getChannelData(0),n=Math.floor(x.length/k),y=new Float32Array(n);let s=0;
+      for(let i=0;i<n;i++){let a=0,c=0;for(let j=Math.floor(i*k);j<Math.floor((i+1)*k);j++){a+=x[j];c++}y[i]=a/(c||1);s+=y[i]*y[i]}
+      const rms=Math.sqrt(s/n); S.level=Math.max(S.level*.8,Math.min(1,rms*9));
+      this.buf.push(y); while(this.buf.length>16000*14/n) this.buf.shift();
+      if(rms>.008) this.voiced+=n/16000; const q=pitch(y); if(q>=0) S.hist[q]++};
+    src.connect(p);p.connect(C.destination)},
+  take(){const n=this.buf.reduce((a,b)=>a+b.length,0),o=new Float32Array(n);let i=0;for(const b of this.buf){o.set(b,i);i+=b.length}return o},
+  off(){this.st?.getTracks().forEach(t=>t.stop());this.p?.disconnect();this.ctx?.close().catch(()=>{});this.st=null;S.level=0}};
+// ---------- Browser speech recognition: words for following ----------
+const ear={start(lang,cb){this.stop();if(!SR)return;const id=this.id=Symbol();let fast=0;
+    const go=()=>{if(this.id!==id)return;const r=this.r=new SR(),t0=Date.now();r.lang=lang;r.continuous=true;r.interimResults=true;
+      r.onresult=e=>{if(this.id!==id)return;S.level=1;let t='';for(let i=Math.max(0,e.results.length-3);i<e.results.length;i++)t+=' '+e.results[i][0].transcript;cb(t.trim(),e.results[e.results.length-1].isFinal)};
+      r.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed'){this.id=null;fail('The microphone is blocked. Allow it for this page in the browser, then tap start.')}};
+      r.onend=()=>{fast=Date.now()-t0<800?fast+1:0;setTimeout(go,Math.min(8000,150*2**fast))};
+      try{r.start()}catch{setTimeout(go,1000)}};go()},
+  stop(){this.id=null;try{this.r?.abort()}catch{}this.r=null}};
+
+function fail(t){S.run++;S.mode='idle';ear.stop();mic.off();say('Stopped');view();$('heard').textContent=t}
+function view(){const s=!!S.song;if(!s)$('title').textContent='Jam sheet';$('sheet').hidden=$('dock').hidden=!s;$('idle').hidden=s;$('wrong').hidden=!s||S.mode==='demo';$('acts').hidden=S.mode!=='idle';
+  $('big').textContent=S.mode==='idle'?'Sing. The song sheet finds itself.':'Listening. Just sing.';
+  $('sub').textContent=S.mode==='idle'?(preview?'This is a preview: the demo plays here, but the microphone and lyrics search only work once the page is on its own web address.':'Tap start once and put the phone where the guitarist can see it. After that nobody has to touch it, even when the song changes.'):'A chorus or a well-known line is the quickest to recognise.'}
+
+// ---------- Listening for a song ----------
+async function listen(note){
+  const run=++S.run; S.mode='listen'; ear.stop(); S.hist.fill(0); $('heard').textContent=''; say(note||'Listening for a song'); view();
+  cfg.key?byAudio(run):byWords(run);
+}
+async function byAudio(run){
+  try{await mic.on()}catch(e){return run===S.run&&fail(e.name==='NotFoundError'?'No microphone found on this device.':'The microphone is blocked. Allow it for this page in the browser, then tap start.')}
+  if(run!==S.run) return; let need=7,tries=0; mic.voiced=0;
+  while(run===S.run){
+    await wait(300); if(run!==S.run) return; if(mic.voiced<need) continue; mic.voiced=0;
+    try{
+      say('Working out the song'); const g=await identify(mic.take()); if(run!==S.run) return;
+      if(g.singing&&g.heard) $('heard').textContent='Heard: '+g.heard;
+      if(g.singing&&g.title&&g.confidence>=.35){
+        say('Finding '+g.title); const hit=await find(g); if(run!==S.run) return;
+        if(hit) return open(hit,g.heard,g.lang);
+      }
+      tries++; need=Math.min(14,7+tries*2); say('Not sure yet, keep singing');
+    }catch(e){ if(run!==S.run) return;
+      if(e.status===400||e.status===401||e.status===403) return fail('Gemini refused the key: '+e.message);
+      say(e.status===429?'Gemini limit reached, trying again in 30 seconds':'Connection trouble, trying again'); await wait(e.status===429?30000:5000)}
+  }
+}
+async function find(g){
+  let recs=await lrc({track_name:g.title,artist_name:g.artist||''}).catch(()=>[]);
+  let R=rank(recs,g.heard,g.title,g.artist);
+  if(!R.length||R[0].m.score<.4){recs=recs.concat(await lrc({q:g.title+' '+(g.artist||'')}).catch(()=>[]),await lrc({track_name:g.title}));R=rank(recs,g.heard,g.title,g.artist)}
+  const b=R[0]; return b&&((b.m.score>=.45&&b.m.hits>=3)||(b.t>=.6&&g.confidence>=.6))?b.r:null;
+}
+function byWords(run){ // no key: guess that the title is somewhere in what is being sung
+  if(!SR) return fail('This browser cannot turn singing into words. Use Chrome, or add a Gemini key in Setup.');
+  let last=0,busy=false,done='';
+  ear.start(cfg.lang,async text=>{
+    const w=text.split(/\s+/); $('heard').textContent='Heard: '+w.slice(-10).join(' ');
+    const now=Date.now(); if(busy||w.length<4||now-last<2500||text===done) return; busy=true;last=now;done=text;
+    try{
+      const t=w.slice(-10), r=roman(t.join(' ')).split(' '), q=new Set();
+      const add=a=>{q.add(a.slice(0,3).join(' '));q.add(a.slice(-3).join(' '));q.add(a.slice(0,2).join(' '))}; add(t); if(r.join()!==t.join()) add(r);
+      const songs=Object.values(store.get('songs',{})).map(s=>s.rec);
+      let R=rank(songs,text);
+      if(!(R[0]?.m.score>=.55&&R[0].m.hits>=4)){say('Searching titles');R=rank((await Promise.all([...q].slice(0,5).map(x=>lrc({q:x}).catch(()=>[])))).flat(),text)}
+      if(run!==S.run) return; if(R[0]&&R[0].m.score>=.55&&R[0].m.hits>=4) return open(R[0].r,text); say('Not found yet, keep singing');
+    }catch{say('Connection trouble, trying again')}finally{busy=false}
+  });
+}
+// ---------- Showing and following a song ----------
+function scriptLang(lines,hint){const t=lines.map(l=>l.text).join('');for(const [re,l] of [[/[\u0900-\u097f]/,'hi-IN'],[/[\u0a00-\u0a7f]/,'pa-IN'],[/[\u0980-\u09ff]/,'bn-IN'],[/[\u0b80-\u0bff]/,'ta-IN'],[/[\u0c00-\u0c7f]/,'te-IN']])if(re.test(t))return hint&&hint.slice(0,2)!=='en'?hint:l;return hint||cfg.lang}
+async function open(rec,heard,lang){
+  const all=store.get('songs',{}), hit=all[rec.id], same=S.song?.id===rec.id, now=performance.now(), run=++S.run;
+  if(!same){
+    const lines=parseLyrics(rec); S.song={id:rec.id,rec,title:rec.trackName,artist:rec.artistName,lines,chords:hit?.chords||null};
+    S.tr=new Tracker(lines); layout();
+  }
+  S.mode='follow';S.miss=0;S.lastHit=now; if(heard) S.tr.hear(heard,now);
+  if(!S.tr.anchor&&S.tr.timed&&!SR) S.tr.anchor={t:S.tr.lines[0].t,at:now};
+  view(); paint(true); say(S.song.artist); if(SR) mic.off();
+  const L=/^[a-z]{2,3}(-|$)/i.test(lang||'')?lang:hit?.lang; ear.start(scriptLang(S.song.lines,L),words);
+  if(!S.song.chords&&cfg.key){ const song=S.song; say(song.artist+' · working out chords');
+    for(let n=0;!song.chords;n++){try{song.chords=await getChords(song)}catch(e){if(S.song!==song)return;if(n>1)return say(song.artist+' · could not get chords');say(song.artist+(e.status===429?' · Gemini limit reached, chords retry in 30 s':' · chords failed, trying again'));await wait(e.status===429?30000:4000);if(S.song!==song)return}}
+    if(S.song===song){layout();paint(true);if(S.mode==='follow')say(song.artist)}
+  }else if(!S.song.chords) say(S.song.artist+' · add a Gemini key in Setup for chords');
+  const m=store.get('songs',{}); delete m[rec.id]; m[rec.id]={rec,chords:S.song?.id===rec.id?S.song.chords:null,lang:L}; const ks=Object.keys(m); if(ks.length>40) delete m[ks[0]]; store.set('songs',m);
+}
+function words(text,final){
+  if(S.mode!=='follow') return; const w=text.toLowerCase().trim(), now=performance.now();
+  if(final&&w.split(/\s+/).length<=4&&/\b(wrong|next|new|change) song\b/.test(w)) return /wrong/.test(w)?wrong():next();
+  const ok=S.tr.hear(text,now); if(ok){S.miss=0;S.lastHit=now;paint()}
+  else if(ok===false&&final&&++S.miss>=4) listen('New song? Listening');
+}
+const next=()=>{S.song=null;listen()};
+function wrong(){if(!S.song)return;const m=store.get('songs',{});delete m[S.song.id];store.set('songs',m);S.ban.set(keys(S.song.title).join(' '),Date.now()+180000);S.song=null;listen('Sorry, listening again')}
+function layout(){
+  const s=S.song,ch=s.chords; $('title').textContent=s.title;
+  if(ch){const list=s.lines.flatMap(l=>(ch.by[l.text]||[]).map(p=>p[1])), sh=sungShift(S.hist,ch.key), a=arrange(list,sh||0);
+    s.t=a.t;S.capo=a.capo;$('capow').textContent=sh===null?'to match the record':'to match the singers';s.names=x=>shape({r:mod(parseChord(x).r+s.t),m:parseChord(x).m});}
+  const box=$('lines');box.className=ch?'':'nochord';box.replaceChildren(...s.lines.map(l=>{
+    const d=document.createElement('div');d.className='l';const at={};if(ch)for(const [i,c] of ch.by[l.text]||[]){const n=s.names(c)[0];at[i]=at[i]?at[i]+' '+n:n}
+    const ws=l.text.split(/\s+/);for(const i in at)if(+i>=ws.length){at[ws.length-1]=(at[ws.length-1]?at[ws.length-1]+' ':'')+at[i]}
+    ws.forEach((w,i)=>{const x=document.createElement('span');x.className='w';const b=document.createElement('b');b.textContent=at[i]||'';x.append(b,w);d.append(x)});return d}));
+  $('capo').hidden=!ch; const seen=new Map(); if(ch)for(const l of s.lines)for(const p of ch.by[l.text]||[]){const n=s.names(p[1]);seen.set(n[0],n[1])}
+  $('shapes').innerHTML=[...seen].map(([n,f])=>`<div class="sh" data-c="${n}"><span class="c">${n}</span>${diagram(f)}</div>`).join(''); capo(0); S.shown=-1;
+}
+function diagram(f){
+  const a=f.includes(',')?f.split(','):[...f], v=a.filter(x=>x!=='x').map(Number), hi=Math.max(...v), base=hi>4?Math.min(...v.filter(x=>x>0)):1;let s='';
+  for(let i=0;i<6;i++)s+=`<path d="M${9+i*8} 12V52"/>`;for(let i=0;i<5;i++)s+=`<path d="M9 ${12+i*10}H49"${i||base>1?'':' stroke-width="3"'}/>`;
+  a.forEach((x,i)=>{const X=9+i*8;s+=x==='x'?`<path d="M${X-2.5} 3l5 5m0-5l-5 5"/>`:+x===0?`<circle cx="${X}" cy="5.5" r="2.5" fill="none"/>`:`<circle cx="${X}" cy="${7+(x-base+1)*10}" r="3.6" fill="currentColor"/>`});
+  if(base>1)s+=`<text x="0" y="20" font-size="10" fill="currentColor" stroke="none">${base}</text>`;
+  return `<svg viewBox="0 0 54 56" stroke="currentColor" stroke-width="1" aria-hidden="true">${s}</svg>`}
+function capo(d){S.capo=Math.max(0,Math.min(11,S.capo+d));$('capot').textContent=S.capo?'Capo '+S.capo:'No capo';if(d)$('capow').textContent='set by you'}
+function paint(force){
+  const i=S.tr.line;if(i===S.shown&&!force)return;S.shown=i;const n=$('lines').children;
+  [...n].forEach((e,j)=>{e.className='l'+(j===i?' now':j<i?' past':'')});
+  const e=n[i];if(!e)return;const box=$('sheet');box.scrollTo({top:e.offsetTop-box.offsetTop-box.clientHeight*.28,behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'});
+  const on=new Set([...e.querySelectorAll('b')].flatMap(b=>b.textContent.split(' ')));for(const c of $('shapes').children)c.classList.toggle('on',on.has(c.dataset.c));
+}
+setInterval(()=>{if(!S.tr||(S.mode!=='follow'&&S.mode!=='demo'))return;const now=performance.now();S.tr.tick(now,S.mode==='demo'||!SR?1e4:2);paint();
+  if(S.mode==='follow'){const quiet=now-S.lastHit,end=S.tr.line>=S.tr.lines.length-1;if(end&&quiet>12000)listen('Ready for the next song');else if(SR&&quiet>45000)listen('Listening')}},200);
+
+// ---------- Demo: a hymn from 1779, arranged by hand ----------
+const DEMO={id:-1,trackName:'Amazing Grace',artistName:'John Newton, 1779',syncedLyrics:['Amazing grace, how sweet the sound','That saved a wretch like me','I once was lost, but now am found','Was blind, but now I see',"'Twas grace that taught my heart to fear",'And grace my fears relieved','How precious did that grace appear','The hour I first believed','Through many dangers, toils and snares','I have already come',"'Tis grace hath brought me safe thus far",'And grace will lead me home'].map((t,i)=>`[00:${String(i*4).padStart(2,'0')}.00] ${t}`).join('\n')};
+const DP=[[[0,'Ab'],[3,'Db'],[5,'Ab']],[[0,'Ab'],[4,'Eb']],[[0,'Ab'],[4,'Db'],[7,'Ab']],[[0,'Ab'],[2,'Eb'],[4,'Ab']]];
+async function demo(){
+  const run=++S.run;S.mode='demo';view();say('Demo: listening');const h='Amazing grace how sweet the sound'.split(' ');
+  for(let i=1;i<=h.length;i++){S.level=1;$('heard').textContent='Heard: '+h.slice(0,i).join(' ');await wait(420);if(run!==S.run)return}
+  const lines=parseLyrics(DEMO),by={};lines.forEach((l,i)=>by[l.text]=DP[i%4]);S.hist.fill(0);
+  S.song={id:-1,title:DEMO.trackName,artist:DEMO.artistName,lines,chords:{key:'Ab',by}};S.tr=new Tracker(lines);S.tr.anchor={t:0,at:performance.now()};layout();view();paint(true);say('Demo: follows the singing');
+  await wait(50000);if(run===S.run){S.song=null;S.mode='idle';$('heard').textContent='';$('title').textContent='Jam sheet';say('Ready');view()}
+}
+// ---------- Controls ----------
+const awake=async()=>{try{await navigator.wakeLock?.request('screen')}catch{}};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&S.mode!=='idle')awake()});
+$('start').onclick=()=>{if(preview){$('heard').textContent='The microphone works on the hosted copy. Play the demo to see it here.';return}awake();listen()};
+$('demo').onclick=()=>{awake();demo()};$('wrong').onclick=wrong;$('cm').onclick=()=>capo(-1);$('cp').onclick=()=>capo(1);
+$('setb').onclick=()=>$('set').showModal();
+const size=()=>document.body.style.setProperty('--z',cfg.size);
+$('key').value=cfg.key;$('lang').value=cfg.lang;$('size').value=cfg.size;size();
+$('done').onclick=()=>$('set').close();
+$('set').onclose=()=>{const k=$('key').value.trim(),ch=k!==cfg.key||$('lang').value!==cfg.lang;cfg.key=k;cfg.lang=$('lang').value;cfg.size=$('size').value;for(const x in cfg)store.set(x,cfg[x]);size();if(S.song)paint(true);if(ch&&S.mode==='listen')listen()};
+$('qb').onclick=async()=>{const q=$('q').value.trim(),f=$('found');if(!q)return;f.textContent='Searching';
+  try{const r=(await lrc({q})).slice(0,8);f.textContent=r.length?'':'No lyrics found for that.';for(const x of r){const b=document.createElement('button');b.textContent=x.trackName+' · '+x.artistName;b.onclick=()=>{$('set').close();awake();open(x)};f.append(b)}}
+  catch{f.textContent=preview?'Search works on the hosted copy only.':'Could not reach the lyrics service. Check the connection.'}};
+$('q').onkeydown=e=>{if(e.key==='Enter')$('qb').click()};
+// Six strings that shake with the singing
+const st=$('strings'),still=matchMedia('(prefers-reduced-motion:reduce)').matches;let W=0,H=0;
+st.innerHTML=[0,1,2,3,4,5].map(i=>`<path fill="none" stroke="${i<3?'#e9b9a4':'#fff4e8'}" stroke-width="${6-i*.9}"/>`).join('');
+const pl=t=>{if(!$('idle').hidden){if(st.clientWidth!==W||st.clientHeight!==H){W=st.clientWidth;H=st.clientHeight;st.setAttribute('viewBox',`0 0 ${W} ${H}`)}
+  if(S.mode!=='demo'||S.song)S.level*=.995;S.level*=.975;
+  [...st.children].forEach((p,i)=>{const y=H*(i+1)/7,a=still?0:(1.2+S.level*H*.055)*Math.sin(t/(38-i*3));let d=`M0 ${y}`;for(let x=1;x<=24;x++)d+=`L${W*x/24} ${y+a*Math.sin(Math.PI*x/24)*(1+.5*Math.sin(x*.5+i))}`;p.setAttribute('d',d)})}
+  requestAnimationFrame(pl)};requestAnimationFrame(pl);
+view();
+if(preview)$('demo').classList.add('go'),$('start').classList.remove('go');
+else navigator.permissions?.query({name:'microphone'}).then(p=>{if(p.state==='granted'&&S.mode==='idle'){awake();listen()}}).catch(()=>{}); // already allowed: no tap needed
+}
+</script></body></html>
