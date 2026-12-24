@@ -76,8 +76,8 @@ details{margin-top:16px}summary{font-weight:600;min-height:44px;align-content:ce
 <dialog id="set"><h2>Setup</h2>
 <label for="key">Gemini API key</label><input id="key" type="password" autocomplete="off" spellcheck="false">
 <p>Listens to the singing and works out chords. Stays in this browser. Get one at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>. Without it, recognition is much weaker and there are no chords.</p>
-<label for="audd">AudD token</label><input id="audd" type="password" autocomplete="off" spellcheck="false">
-<p>Finds songs by a sung line or by the tune, when Gemini isn't sure. Works without a token about 10 times a day. The first 300 lookups are free at <a href="https://dashboard.audd.io" target="_blank" rel="noopener">dashboard.audd.io</a>.</p>
+<label for="audd">AudD token (optional)</label><input id="audd" type="password" autocomplete="off" spellcheck="false">
+<p>Leave this empty unless you already have one. The app uses a few free AudD lookups a day without it.</p>
 <label for="lang">Mostly singing in</label><select id="lang"><option value="hi-IN">Hindi</option><option value="en-IN">English</option><option value="pa-IN">Punjabi</option><option value="ur-IN">Urdu</option><option value="bn-IN">Bengali</option><option value="mr-IN">Marathi</option><option value="ta-IN">Tamil</option><option value="te-IN">Telugu</option></select>
 <label for="size">Lyric size</label><select id="size"><option value=".8">Small</option><option value="1">Normal</option><option value="1.25">Large</option><option value="1.5">Extra large</option></select>
 <label for="q">Pick a song yourself</label><div class="row"><input id="q" placeholder="Song name, or a line from it"><button id="qb">Search</button></div><div id="found"></div>
@@ -320,9 +320,12 @@ async function byAudio(run){
       const go=async c=>{const hit=await resolve(c,words||S.said,n);if(!live())return true;if(hit){open(hit,words,g.lang,end);return true}};
       if(await go((g.songs||[]).map(x=>({...x,src:'ai'})))) return;
       // Not proven yet: look the words up, then try the tune and a web search
-      say('Checking the words'); if(words.split(/\s+/).length>3&&await go(await audd.line(words.split(/\s+/).slice(-20).join(' ')))) return; if(!live()) return;
-      if(n>1||!words){say('Checking the tune');const [a,b]=await Promise.all([audd.tune(pcm),S.said.split(' ').length>5?webFind(S.said).catch(()=>null):null]);if(!live())return;
-        if(await go([...a,...(b?.songs||[]).map(x=>({...x,src:'web'}))])) return}
+      // Gemini's web search comes first; AudD has few free lookups, so it waits unless there is a token.
+      const enough=words.split(/\s+/).length>3;
+      if(enough){say('Searching the web for the words');const b=await webFind(S.said).catch(e=>{note('web search: '+e.message);return null});if(!live())return;
+        if(await go((b?.songs||[]).map(x=>({...x,src:'web'})))) return}
+      if(enough&&(cfg.audd||n>1)){say('Checking the words');const a=await audd.line(words.split(/\s+/).slice(-20).join(' '));if(!live())return;if(await go(a)) return}
+      if(!enough||n>2||(cfg.audd&&n>1)){say('Checking the tune');const a=await audd.tune(pcm);if(!live())return;if(await go(a)) return}
       need=Math.min(10,6+n); const top=Object.values(S.votes).sort((a,b)=>b.p-a.p)[0]; say(top?'Maybe '+top.title+', keep singing':'Not sure yet, keep singing');
     }catch(e){ if(!live()) return; note('error: '+e.message);
       if(e.key) return fail('Gemini refused the key: '+e.message);
