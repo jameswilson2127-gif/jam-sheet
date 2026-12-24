@@ -70,14 +70,18 @@ dialog label{display:block;font-weight:600;margin-top:16px}dialog input,dialog s
 dialog p{margin:4px 0 0;font-size:15px;color:#6b3a42}dialog a{color:#8a1229}
 dialog .row{display:flex;gap:8px;margin-top:4px}dialog .row button{flex:none}
 dialog button{color:#fff4e8}dialog button.go{color:var(--on)}#done{margin-top:20px;width:100%}
+details{margin-top:16px}summary{font-weight:600;min-height:44px;align-content:center;cursor:pointer}#log{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;margin:0 0 8px}
 #found{margin-top:8px;display:grid;gap:6px}#found button{text-align:start;line-height:1.25}
 </style>
 <dialog id="set"><h2>Setup</h2>
 <label for="key">Gemini API key</label><input id="key" type="password" autocomplete="off" spellcheck="false">
-<p>Identifies the song from the singing and works out chords. Stays in this browser. Get one at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>. Without it you get lyrics only, for songs whose title is in the words being sung.</p>
+<p>Listens to the singing and works out chords. Stays in this browser. Get one at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>. Without it, recognition is much weaker and there are no chords.</p>
+<label for="audd">AudD token</label><input id="audd" type="password" autocomplete="off" spellcheck="false">
+<p>Finds songs by a sung line or by the tune, when Gemini isn't sure. Works without a token about 10 times a day. The first 300 lookups are free at <a href="https://dashboard.audd.io" target="_blank" rel="noopener">dashboard.audd.io</a>.</p>
 <label for="lang">Mostly singing in</label><select id="lang"><option value="hi-IN">Hindi</option><option value="en-IN">English</option><option value="pa-IN">Punjabi</option><option value="ur-IN">Urdu</option><option value="bn-IN">Bengali</option><option value="mr-IN">Marathi</option><option value="ta-IN">Tamil</option><option value="te-IN">Telugu</option></select>
 <label for="size">Lyric size</label><select id="size"><option value=".8">Small</option><option value="1">Normal</option><option value="1.25">Large</option><option value="1.5">Extra large</option></select>
-<label for="q">Pick a song yourself</label><div class="row"><input id="q" placeholder="Song and artist"><button id="qb">Search</button></div><div id="found"></div>
+<label for="q">Pick a song yourself</label><div class="row"><input id="q" placeholder="Song name, or a line from it"><button id="qb">Search</button></div><div id="found"></div>
+<details><summary>What it heard</summary><pre id="log"></pre><button id="copy">Copy</button></details>
 <button class="go" id="done">Done</button></dialog>
 
 <script id="engine">
@@ -208,35 +212,58 @@ function wav(f){const b=new ArrayBuffer(44+f.length*2),v=new DataView(b),s=(o,t)
 const $=i=>document.getElementById(i), SR=self.SpeechRecognition||self.webkitSpeechRecognition;
 const preview=!!self.claude;                       // the copy shown inside Claude: no mic, no lyrics lookup
 const store={get(k,d){try{return JSON.parse(localStorage.getItem('jam.'+k))??d}catch{return d}},set(k,v){try{localStorage.setItem('jam.'+k,JSON.stringify(v))}catch{}}};
-const S={mode:'idle',song:null,tr:null,ban:new Map(),capo:0,level:0,run:0,hist:Array(12).fill(0),miss:0,lastHit:0};
-const cfg={key:store.get('key',''),lang:store.get('lang','hi-IN'),size:store.get('size','1')};
+const S={votes:{},said:'',mode:'idle',song:null,tr:null,ban:new Map(),capo:0,level:0,run:0,hist:Array(12).fill(0),miss:0,lastHit:0};
+const cfg={key:store.get('key',''),lang:store.get('lang','hi-IN'),size:store.get('size','1'),audd:store.get('audd','')};
+const log=[], note=t=>{log.push(new Date().toTimeString().slice(0,8)+' '+t);if(log.length>40)log.shift();$('log').textContent=log.join('\n')};
 const say=t=>$('status').textContent=t, wait=ms=>new Promise(r=>setTimeout(r,ms));
 
 // ---------- Lyrics: LRCLIB ----------
 async function lrc(p){const r=await fetch('https://lrclib.net/api/search?'+new URLSearchParams(p),{signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error('lyrics '+r.status);const j=await r.json();return Array.isArray(j)?j.filter(x=>!x.instrumental&&(x.syncedLyrics||x.plainLyrics)):[]}
 const tsim=(a,b)=>{const x=keys(a),y=keys(b);if(!x.length||!y.length)return 0;return x.filter(w=>y.some(v=>sim(w,v)>.7)).length/Math.max(x.length,Math.min(y.length,x.length+2))};
-function rank(recs,heard,title,artist){
-  const K=keys(heard), W=[...new Set([6,9,14].map(n=>Math.min(n,K.length)))], seen=new Set();
-  return recs.filter(r=>!(S.ban.get(keys(r.trackName).join(' '))>Date.now())&&!seen.has(r.id)&&seen.add(r.id)).map(r=>{
-    const ly=parseLyrics(r).flatMap(l=>keys(l.text));
-    const m=K.length>2?W.map(n=>locate(K.slice(-n),ly)).sort((a,b)=>b.score*b.hits**.3-a.score*a.hits**.3)[0]:{score:0,hits:0};
-    const t=title?tsim(title,r.trackName):0, a=artist?tsim(artist,r.artistName):0;
-    return {r,m,t,s:m.score*1.2+t*.7+a*.3+(r.syncedLyrics?.15:0)}}).sort((x,y)=>y.s-x.s);
+const banned=t=>S.ban.get(keys(t).join(' '))>Date.now();
+// Compare the words heard with a full lyric. Slides over the transcript, because part of it is often misheard.
+function fit(heard,rec){
+  const K=keys(heard), ly=parseLyrics(rec).flatMap(l=>keys(l.text)); let b={score:0,hits:0}; if(K.length<3||!ly.length) return b;
+  const v=x=>x.score*Math.min(x.hits,10)**.4;
+  for(const n of new Set([Math.min(7,K.length),Math.min(12,K.length)])) for(let i=K.length-n;;i-=4){const m=locate(K.slice(Math.max(0,i),Math.max(0,i)+n),ly); if(v(m)>v(b)) b=m; if(i<=0) break}
+  return b;
 }
+const cleanT=t=>String(t||'').replace(/\s*[([].*?[)\]]/g,'').trim();
+// ---------- AudD: search by a sung line, and by tune ----------
+const audd={off:0,
+  async call(path,f){ if(this.off>Date.now()) return null; if(cfg.audd) f.append('api_token',cfg.audd);
+    const j=await(await fetch('https://api.audd.io/'+path+'/',{method:'POST',body:f,signal:AbortSignal.timeout(30000)})).json();
+    if(j.status!=='success'){const c=j.error?.error_code; note('AudD: '+(j.error?.error_message||'error')); if(c===900||c===901||c===902) this.off=Date.now()+(cfg.audd?600000:3600000); return null}
+    return j.result},
+  async line(words){const f=new FormData();f.append('q',words);const a=await this.call('findLyrics',f).catch(()=>null)||[];
+    return a.map(x=>{let title=cleanT(x.title),artist=x.artist||'';if(/^genius/i.test(artist)&&title.includes(' - ')){[artist,title]=title.split(/ - (.*)/)}
+      return {title,artist,c:0,src:'line',rec:x.lyrics?{id:'a'+x.song_id,trackName:title,artistName:artist,plainLyrics:x.lyrics}:null}})},
+  async tune(pcm){const f=new FormData();f.append('file',new Blob([wav(pcm)],{type:'audio/wav'}),'sing.wav');const a=(await this.call('recognizeWithOffset',f).catch(()=>null))?.list||[];
+    return a.slice(0,4).map(x=>({title:cleanT(x.title),artist:x.artist||'',c:Math.min(.7,(+x.score||0)/100),src:'tune'}))}};
 // ---------- Gemini ----------
-let model=null;
-async function gem(parts){
+let models=null;
+async function gem(parts,web){
   const base='https://generativelanguage.googleapis.com/v1beta/', H={'x-goog-api-key':cfg.key,'content-type':'application/json'};
-  if(!model){try{const j=await(await fetch(base+'models?pageSize=200',{headers:H})).json();
-    model=(j.models||[]).map(m=>m.name.replace('models/','')).map(n=>[n,/^gemini-(\d+(?:\.\d+)?)-flash$/.exec(n)]).filter(x=>x[1]).sort((a,b)=>b[1][1]-a[1][1])[0]?.[0]}catch{}
-    model||='gemini-flash-latest'}
-  const r=await fetch(base+'models/'+model+':generateContent',{method:'POST',headers:H,signal:AbortSignal.timeout(90000),body:JSON.stringify({contents:[{role:'user',parts}],generationConfig:{responseMimeType:'application/json',temperature:.2}})});
-  const j=await r.json().catch(()=>({})); if(!r.ok){const e=Error(j.error?.message||'Gemini '+r.status);e.status=r.status;throw e}
-  const t=(j.candidates?.[0]?.content?.parts||[]).filter(p=>!p.thought).map(p=>p.text||'').join('');
-  return JSON.parse(t.slice(t.indexOf('{'),t.lastIndexOf('}')+1));
+  if(!models){try{const j=await(await fetch(base+'models?pageSize=200',{headers:H})).json();
+    models=(j.models||[]).map(m=>m.name.replace('models/','')).map(n=>[n,/^gemini-(\d+(?:\.\d+)?)-flash(-preview)?$/.exec(n)]).filter(x=>x[1]).sort((a,b)=>b[1][1]-a[1][1]||a[0].length-b[0].length).map(x=>x[0]).slice(0,4)}catch{}
+    models=[...(models||[]),'gemini-flash-latest']}
+  const body={contents:[{role:'user',parts}],generationConfig:{temperature:.2}}; if(web) body.tools=[{google_search:{}}]; else body.generationConfig.responseMimeType='application/json';
+  for(;;){
+    const r=await fetch(base+'models/'+models[0]+':generateContent',{method:'POST',headers:H,signal:AbortSignal.timeout(90000),body:JSON.stringify(body)});
+    const j=await r.json().catch(()=>({}));
+    if(!r.ok){const m=j.error?.message||'Gemini '+r.status, e=Error(m); e.status=r.status; e.key=/api.?key/i.test(m)||r.status===401; note(models[0]+' '+r.status+': '+m.slice(0,120));
+      if(!e.key&&!web&&models.length>1&&(r.status===404||r.status===403||r.status>=500||(r.status===429&&/limit: 0\b/.test(m)))){models.shift();continue} throw e}
+    const t=(j.candidates?.[0]?.content?.parts||[]).filter(p=>!p.thought).map(p=>p.text||'').join('');
+    return JSON.parse(t.slice(t.indexOf('{'),t.lastIndexOf('}')+1));
+  }
 }
 const b64=u=>{let s='';for(let i=0;i<u.length;i+=8192)s+=String.fromCharCode(...u.subarray(i,i+8192));return btoa(s)};
-const identify=pcm=>gem([{inlineData:{mimeType:'audio/wav',data:b64(wav(pcm))}},{text:`People are singing informally, perhaps over a guitar, probably in ${$('lang').selectedOptions[0].text} but any language is possible. Which song is it? Use both words and tune. Reply with JSON only: {"singing":true|false,"heard":"the last few words you can make out, at most 12, in Latin letters","title":"","artist":"original or best known singer","confidence":0.0-1.0,"lang":"BCP-47 tag such as hi-IN"}. If nobody is singing, or you cannot tell, say so with a low confidence; never guess a famous song just to answer.`}]);
+const singLang=()=>$('lang').selectedOptions[0].text;
+const identify=(pcm,before)=>gem([{inlineData:{mimeType:'audio/wav',data:b64(wav(pcm))}},{text:`This is a phone recording of friends singing informally, often off-key, with a guitar and room noise. The language is probably ${singLang()}, but any is possible.
+1. Listen closely and transcribe every sung word you can make out, in order, in Latin letters (romanise Hindi, Punjabi, Urdu and so on the way song lyrics are usually typed). Write what you hear, not what a song you suspect would say. Leave out talking and strumming.
+2. Then name up to 4 songs it could be, best first, from the words and the tune together. Include unsure guesses with a low c; each one is checked against the real lyrics afterwards.${before?`\nWords already heard earlier in the same song: ${before}`:''}
+Reply with JSON only: {"singing":true,"words":"","lang":"hi-IN","songs":[{"title":"","artist":"original singer","c":0.0}]}`}]);
+const webFind=words=>gem([{text:`Friends are singing a song, probably in ${singLang()}. Speech recognition caught these words, with mistakes: "${words}". Search the web for the lyrics and find the song. Reply with JSON only and do not quote any lyrics: {"songs":[{"title":"","artist":"","c":0.0}]}, up to 3, best first.`}],true);
 async function getChords(song){
   const u=[...new Set(song.lines.map(l=>l.text))];
   const j=await gem([{text:`You are an experienced rhythm guitarist. Song: "${song.title}" by ${song.artist}. Give the chords it is really played with, in the key of that recording, placed on the numbered lyric lines below.\nReply with JSON only: {"key":"Am","lines":{"1":[[0,"Am"],[3,"F"]]}} where each pair is [zero-based index of the word where the chord starts, chord]. Every line starts with a chord on word 0, even if it is held over. Plain chord names only. Do not repeat any lyrics.\n\n`+u.map((t,i)=>i+1+'. '+t).join('\n')}]);
@@ -252,10 +279,11 @@ const mic={async on(){
     p.onaudioprocess=e=>{const x=e.inputBuffer.getChannelData(0),n=Math.floor(x.length/k),y=new Float32Array(n);let s=0;
       for(let i=0;i<n;i++){let a=0,c=0;for(let j=Math.floor(i*k);j<Math.floor((i+1)*k);j++){a+=x[j];c++}y[i]=a/(c||1);s+=y[i]*y[i]}
       const rms=Math.sqrt(s/n); S.level=Math.max(S.level*.8,Math.min(1,rms*9));
-      this.buf.push(y); while(this.buf.length>16000*14/n) this.buf.shift();
-      if(rms>.008) this.voiced+=n/16000; const q=pitch(y); if(q>=0) S.hist[q]++};
+      this.buf.push(y); while(this.buf.length>16000*18/n) this.buf.shift();
+      this.floor=Math.min(rms+1e-5,(this.floor??rms)*1.004+2e-6); if(rms>Math.max(.0015,Math.min(.008,this.floor*2.2))) this.voiced+=n/16000; const q=pitch(y); if(q>=0) S.hist[q]++};
     src.connect(p);p.connect(C.destination)},
-  take(){const n=this.buf.reduce((a,b)=>a+b.length,0),o=new Float32Array(n);let i=0;for(const b of this.buf){o.set(b,i);i+=b.length}return o},
+  take(){const n=this.buf.reduce((a,b)=>a+b.length,0),o=new Float32Array(n);let i=0;for(const b of this.buf){o.set(b,i);i+=b.length}
+    let top=0;for(const x of o)top=Math.max(top,Math.abs(x));const g=top?Math.min(30,.9/top):1;return o.map(x=>x*g)},
   off(){this.st?.getTracks().forEach(t=>t.stop());this.p?.disconnect();this.ctx?.close().catch(()=>{});this.st=null;S.level=0}};
 // ---------- Browser speech recognition: words for following ----------
 const ear={start(lang,cb){this.stop();if(!SR)return;const id=this.id=Symbol();let fast=0;
@@ -272,59 +300,78 @@ function view(){const s=!!S.song;if(!s)$('title').textContent='Jam sheet';$('she
   $('sub').textContent=S.mode==='idle'?(preview?'This is a preview: the demo plays here, but the microphone and lyrics search only work once the page is on its own web address.':'Tap start once and put the phone where the guitarist can see it. After that nobody has to touch it, even when the song changes.'):'A chorus or a well-known line is the quickest to recognise.'}
 
 // ---------- Listening for a song ----------
-async function listen(note){
-  const run=++S.run; S.mode='listen'; ear.stop(); S.hist.fill(0); $('heard').textContent=''; say(note||'Listening for a song'); view();
-  cfg.key?byAudio(run):byWords(run);
+async function listen(msg){
+  const run=++S.run; S.mode='listen'; ear.stop(); S.hist.fill(0); $('heard').textContent=''; say(msg||'Listening for a song'); view();
+  S.votes={}; S.said=''; note('--- listening'); cfg.key?byAudio(run):byWords(run);
 }
 async function byAudio(run){
   try{await mic.on()}catch(e){return run===S.run&&fail(e.name==='NotFoundError'?'No microphone found on this device.':'The microphone is blocked. Allow it for this page in the browser, then tap start.')}
-  if(run!==S.run) return; let need=7,tries=0; mic.voiced=0;
-  while(run===S.run){
-    await wait(300); if(run!==S.run) return; if(mic.voiced<need) continue; mic.voiced=0;
+  if(run!==S.run) return; let need=6,n=0; mic.voiced=0; const live=()=>run===S.run;
+  while(live()){
+    await wait(250); if(!live()) return; if(mic.voiced<need) continue; mic.voiced=0;
     try{
-      say('Working out the song'); const g=await identify(mic.take()); if(run!==S.run) return;
-      if(g.singing&&g.heard) $('heard').textContent='Heard: '+g.heard;
-      if(g.singing&&g.title&&g.confidence>=.35){
-        say('Finding '+g.title); const hit=await find(g); if(run!==S.run) return;
-        if(hit) return open(hit,g.heard,g.lang);
-      }
-      tries++; need=Math.min(14,7+tries*2); say('Not sure yet, keep singing');
-    }catch(e){ if(run!==S.run) return;
-      if(e.status===400||e.status===401||e.status===403) return fail('Gemini refused the key: '+e.message);
-      say(e.status===429?'Gemini limit reached, trying again in 30 seconds':'Connection trouble, trying again'); await wait(e.status===429?30000:5000)}
+      say('Working out the song'); const pcm=mic.take(), end=performance.now(), g=await identify(pcm,S.said); if(!live()) return;
+      const words=g.singing===false?'':String(g.words||'').trim(); note('heard: '+(words||'no singing'));
+      if(words) $('heard').textContent='Heard: '+words.split(/\s+/).slice(-14).join(' ');
+      if(!words&&!g.songs?.length){say('Listening for a song');continue}
+      n++; S.said=(S.said+' '+words).trim().split(/\s+/).slice(-60).join(' ');
+      const go=async c=>{const hit=await resolve(c,words||S.said,n);if(!live())return true;if(hit){open(hit,words,g.lang,end);return true}};
+      if(await go((g.songs||[]).map(x=>({...x,src:'ai'})))) return;
+      // Not proven yet: look the words up, then try the tune and a web search
+      say('Checking the words'); if(words.split(/\s+/).length>3&&await go(await audd.line(words.split(/\s+/).slice(-12).join(' ')))) return; if(!live()) return;
+      if(n>1||!words){say('Checking the tune');const [a,b]=await Promise.all([audd.tune(pcm),S.said.split(' ').length>5?webFind(S.said).catch(()=>null):null]);if(!live())return;
+        if(await go([...a,...(b?.songs||[]).map(x=>({...x,src:'web'}))])) return}
+      need=Math.min(10,6+n); const top=Object.values(S.votes).sort((a,b)=>b.p-a.p)[0]; say(top?'Maybe '+top.title+', keep singing':'Not sure yet, keep singing');
+    }catch(e){ if(!live()) return; note('error: '+e.message);
+      if(e.key) return fail('Gemini refused the key: '+e.message);
+      say(e.status===429?'Gemini limit reached, trying again in 30 seconds':'Connection trouble, trying again'); await wait(e.status===429?30000:3000)}
   }
 }
-async function find(g){
-  let recs=await lrc({track_name:g.title,artist_name:g.artist||''}).catch(()=>[]);
-  let R=rank(recs,g.heard,g.title,g.artist);
-  if(!R.length||R[0].m.score<.4){recs=recs.concat(await lrc({q:g.title+' '+(g.artist||'')}).catch(()=>[]),await lrc({track_name:g.title}));R=rank(recs,g.heard,g.title,g.artist)}
-  const b=R[0]; return b&&((b.m.score>=.45&&b.m.hits>=3)||(b.t>=.6&&g.confidence>=.6))?b.r:null;
+// Fetch real lyrics for every suggested song and keep the one that fits what was sung.
+async function resolve(cands,heard,clip){
+  const by=new Map();
+  for(const c of cands){if(!c.title||banned(c.title))continue;const k=keys(cleanT(c.title)).join(' ');if(!k)continue;const conf=Math.max(0,Math.min(1,+c.c||0));
+    const o=by.get(k)||by.set(k,{title:cleanT(c.title),artist:c.artist||'',c:0,recs:[]}).get(k);o.c=Math.max(o.c,conf);if(c.rec)o.recs.push(c.rec);
+    if(c.src!=='line'){const v=S.votes[k]||={title:o.title,p:0,from:new Set()};v.p+=conf+.1;v.from.add(c.src+clip)}}
+  const list=[...by.entries()].map(([k,o])=>({k,...o,pre:Math.max(0,...o.recs.map(x=>fit(heard,x).score))})).sort((a,b)=>b.pre+b.c-a.pre-a.c).slice(0,4);
+  let best=null;
+  await Promise.all(list.map(async o=>{
+    const [a,b]=await Promise.all([lrc({track_name:o.title,artist_name:o.artist}).catch(()=>[]),lrc({q:o.title}).catch(()=>[])]);
+    const seen=new Set(), L=[...a,...b].filter(x=>!seen.has(x.id)&&seen.add(x.id)&&tsim(o.title,x.trackName)>=.5).sort((x,y)=>!!y.syncedLyrics-!!x.syncedLyrics).slice(0,14).concat(o.recs);
+    for(const rec of L){const m=fit(heard,rec), ar=tsim(o.artist,rec.artistName), v=S.votes[o.k], votes=v?.from.size||0, few=keys(heard).length<6;  // plenty of words that don't fit outweigh a repeated guess
+      const proven=m.hits>=4&&m.score>=.5, agreed=ar>=.5&&tsim(o.title,rec.trackName)>=.75&&(few||m.score>=.25||votes>=4)&&(votes>=2&&v.p>=.9||o.c>=.85);
+      const s=m.score*Math.min(m.hits,10)**.4+ar*.25+(rec.syncedLyrics?.2:0)+(proven?1:0); if((proven||agreed)&&(!best||s>best.s)) best={s,rec,m}}
+  }));
+  note((clip?'clip '+clip+': ':'')+list.map(o=>o.title).join(' / ')+(best?' => '+best.rec.trackName+' ('+best.m.hits+' words match)':' => none proven'));
+  return best?.rec||null;
 }
-function byWords(run){ // no key: guess that the title is somewhere in what is being sung
+function byWords(run){ // no Gemini key: the browser's speech recognition supplies the words
   if(!SR) return fail('This browser cannot turn singing into words. Use Chrome, or add a Gemini key in Setup.');
-  let last=0,busy=false,done='';
-  ear.start(cfg.lang,async text=>{
+  let last=0,busy=false,done=''; say('Listening (basic mode, add a Gemini key for better results)');
+  ear.start(cfg.lang,async (text,final)=>{
     const w=text.split(/\s+/); $('heard').textContent='Heard: '+w.slice(-10).join(' ');
-    const now=Date.now(); if(busy||w.length<4||now-last<2500||text===done) return; busy=true;last=now;done=text;
+    const now=Date.now(); if(busy||w.length<5||now-last<(final?2500:6000)||text===done) return; busy=true;last=now;done=text; const at=performance.now(), live=()=>run===S.run;
     try{
-      const t=w.slice(-10), r=roman(t.join(' ')).split(' '), q=new Set();
-      const add=a=>{q.add(a.slice(0,3).join(' '));q.add(a.slice(-3).join(' '));q.add(a.slice(0,2).join(' '))}; add(t); if(r.join()!==t.join()) add(r);
-      const songs=Object.values(store.get('songs',{})).map(s=>s.rec);
-      let R=rank(songs,text);
-      if(!(R[0]?.m.score>=.55&&R[0].m.hits>=4)){say('Searching titles');R=rank((await Promise.all([...q].slice(0,5).map(x=>lrc({q:x}).catch(()=>[])))).flat(),text)}
-      if(run!==S.run) return; if(R[0]&&R[0].m.score>=.55&&R[0].m.hits>=4) return open(R[0].r,text); say('Not found yet, keep singing');
-    }catch{say('Connection trouble, trying again')}finally{busy=false}
+      const t=w.slice(-12), r=roman(t.join(' ')), rw=r.split(' '); note('heard: '+r);
+      const old=Object.values(store.get('songs',{})).map(s=>s.rec).filter(x=>!banned(x.trackName)).map(x=>[fit(text,x),x]).filter(x=>x[0].hits>=4&&x[0].score>=.55).sort((a,b)=>b[0].score-a[0].score)[0];
+      if(old) return open(old[1],text,'',at);
+      say('Checking the words'); let hit=await resolve(await audd.line(r),text); if(!live()) return;
+      if(!hit){const q=new Set([rw.slice(0,3),rw.slice(-3),rw.slice(0,2),t.slice(0,3),t.slice(-3)].map(a=>a.join(' ')));
+        const recs=(await Promise.all([...q].map(x=>lrc({q:x}).catch(()=>[])))).flat(); if(!live()) return;
+        hit=recs.filter(x=>!banned(x.trackName)).map(x=>[fit(text,x),x]).filter(x=>x[0].hits>=4&&x[0].score>=.55).sort((a,b)=>b[0].score+(b[1].syncedLyrics?.1:0)-a[0].score-(a[1].syncedLyrics?.1:0))[0]?.[1]}
+      if(hit) return open(hit,text,'',at); say('Not found yet, keep singing');
+    }catch(e){note('error: '+e.message);if(live())say('Connection trouble, trying again')}finally{busy=false}
   });
 }
 // ---------- Showing and following a song ----------
 function scriptLang(lines,hint){const t=lines.map(l=>l.text).join('');for(const [re,l] of [[/[\u0900-\u097f]/,'hi-IN'],[/[\u0a00-\u0a7f]/,'pa-IN'],[/[\u0980-\u09ff]/,'bn-IN'],[/[\u0b80-\u0bff]/,'ta-IN'],[/[\u0c00-\u0c7f]/,'te-IN']])if(re.test(t))return hint&&hint.slice(0,2)!=='en'?hint:l;return hint||cfg.lang}
-async function open(rec,heard,lang){
+async function open(rec,heard,lang,at){
   const all=store.get('songs',{}), hit=all[rec.id], same=S.song?.id===rec.id, now=performance.now(), run=++S.run;
   if(!same){
     const lines=parseLyrics(rec); S.song={id:rec.id,rec,title:rec.trackName,artist:rec.artistName,lines,chords:hit?.chords||null};
     S.tr=new Tracker(lines); layout();
   }
-  S.mode='follow';S.miss=0;S.lastHit=now; if(heard) S.tr.hear(heard,now);
+  S.mode='follow';S.miss=0;S.lastHit=now; if(heard) S.tr.hear(heard,at||now); note('showing: '+rec.trackName+' · '+rec.artistName);
   if(!S.tr.anchor&&S.tr.timed&&!SR) S.tr.anchor={t:S.tr.lines[0].t,at:now};
   view(); paint(true); say(S.song.artist); if(SR) mic.off();
   const L=/^[a-z]{2,3}(-|$)/i.test(lang||'')?lang:hit?.lang; ear.start(scriptLang(S.song.lines,L),words);
@@ -386,12 +433,13 @@ $('start').onclick=()=>{if(preview){$('heard').textContent='The microphone works
 $('demo').onclick=()=>{awake();demo()};$('wrong').onclick=wrong;$('cm').onclick=()=>capo(-1);$('cp').onclick=()=>capo(1);
 $('setb').onclick=()=>$('set').showModal();
 const size=()=>document.body.style.setProperty('--z',cfg.size);
-$('key').value=cfg.key;$('lang').value=cfg.lang;$('size').value=cfg.size;size();
+$('key').value=cfg.key;$('audd').value=cfg.audd;$('lang').value=cfg.lang;$('size').value=cfg.size;size();
 $('done').onclick=()=>$('set').close();
-$('set').onclose=()=>{const k=$('key').value.trim(),ch=k!==cfg.key||$('lang').value!==cfg.lang;cfg.key=k;cfg.lang=$('lang').value;cfg.size=$('size').value;for(const x in cfg)store.set(x,cfg[x]);size();if(S.song)paint(true);if(ch&&S.mode==='listen')listen()};
+$('set').onclose=()=>{const k=$('key').value.trim(),ch=k!==cfg.key||$('lang').value!==cfg.lang;cfg.key=k;cfg.audd=$('audd').value.trim();audd.off=0;models=null;cfg.lang=$('lang').value;cfg.size=$('size').value;for(const x in cfg)store.set(x,cfg[x]);size();if(S.song)paint(true);if(ch&&S.mode==='listen')listen()};
 $('qb').onclick=async()=>{const q=$('q').value.trim(),f=$('found');if(!q)return;f.textContent='Searching';
-  try{const r=(await lrc({q})).slice(0,8);f.textContent=r.length?'':'No lyrics found for that.';for(const x of r){const b=document.createElement('button');b.textContent=x.trackName+' · '+x.artistName;b.onclick=()=>{$('set').close();awake();open(x)};f.append(b)}}
+  try{const byLine=q.split(/\s+/).length>3?audd.line(q):[];let r=(await lrc({q})).slice(0,6);const hit=await resolve(await byLine,q);if(hit)r=[hit,...r.filter(x=>x.id!==hit.id)];f.textContent=r.length?'':'No lyrics found for that.';for(const x of r){const b=document.createElement('button');b.textContent=x.trackName+' · '+x.artistName;b.onclick=()=>{$('set').close();awake();open(x)};f.append(b)}}
   catch{f.textContent=preview?'Search works on the hosted copy only.':'Could not reach the lyrics service. Check the connection.'}};
+$('copy').onclick=()=>navigator.clipboard.writeText(log.join('\n')).then(()=>$('copy').textContent='Copied',()=>{});
 $('q').onkeydown=e=>{if(e.key==='Enter')$('qb').click()};
 // Six strings that shake with the singing
 const st=$('strings'),still=matchMedia('(prefers-reduced-motion:reduce)').matches;let W=0,H=0;
