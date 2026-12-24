@@ -235,7 +235,9 @@ const audd={off:0,
     const j=await(await fetch('https://api.audd.io/'+path+'/',{method:'POST',body:f,signal:AbortSignal.timeout(30000)})).json();
     if(j.status!=='success'){const c=j.error?.error_code; note('AudD: '+(j.error?.error_message||'error')); if(c===900||c===901||c===902) this.off=Date.now()+(cfg.audd?600000:3600000); return null}
     return j.result},
-  async line(words){const f=new FormData();f.append('q',words);const a=await this.call('findLyrics',f).catch(()=>null)||[];
+  async line(words){ // one misheard word spoils a long query, so ask with separate short phrases
+    const w=roman(words).split(/\s+/).filter(Boolean), at=new Set(w.length<8?[0]:cfg.audd&&w.length>=14?[0,Math.floor(w.length/2)-2,w.length-5]:[0,w.length-5]);
+    const a=(await Promise.all([...at].map(i=>{const f=new FormData();f.append('q',w.slice(i,w.length<8?i+7:i+5).join(' '));return this.call('findLyrics',f).catch(()=>null)}))).flatMap(x=>x||[]);
     return a.map(x=>{let title=cleanT(x.title),artist=x.artist||'';if(/^genius/i.test(artist)&&title.includes(' - ')){[artist,title]=title.split(/ - (.*)/)}
       return {title,artist,c:0,src:'line',rec:x.lyrics?{id:'a'+x.song_id,trackName:title,artistName:artist,plainLyrics:x.lyrics}:null}})},
   async tune(pcm){const f=new FormData();f.append('file',new Blob([wav(pcm)],{type:'audio/wav'}),'sing.wav');const a=(await this.call('recognizeWithOffset',f).catch(()=>null))?.list||[];
@@ -318,7 +320,7 @@ async function byAudio(run){
       const go=async c=>{const hit=await resolve(c,words||S.said,n);if(!live())return true;if(hit){open(hit,words,g.lang,end);return true}};
       if(await go((g.songs||[]).map(x=>({...x,src:'ai'})))) return;
       // Not proven yet: look the words up, then try the tune and a web search
-      say('Checking the words'); if(words.split(/\s+/).length>3&&await go(await audd.line(words.split(/\s+/).slice(-12).join(' ')))) return; if(!live()) return;
+      say('Checking the words'); if(words.split(/\s+/).length>3&&await go(await audd.line(words.split(/\s+/).slice(-20).join(' ')))) return; if(!live()) return;
       if(n>1||!words){say('Checking the tune');const [a,b]=await Promise.all([audd.tune(pcm),S.said.split(' ').length>5?webFind(S.said).catch(()=>null):null]);if(!live())return;
         if(await go([...a,...(b?.songs||[]).map(x=>({...x,src:'web'}))])) return}
       need=Math.min(10,6+n); const top=Object.values(S.votes).sort((a,b)=>b.p-a.p)[0]; say(top?'Maybe '+top.title+', keep singing':'Not sure yet, keep singing');
