@@ -342,7 +342,7 @@ async function resolve(cands,heard,clip){
     const seen=new Set(), L=[...a,...b].filter(x=>!seen.has(x.id)&&seen.add(x.id)&&tsim(o.title,x.trackName)>=.5).sort((x,y)=>!!y.syncedLyrics-!!x.syncedLyrics).slice(0,14).concat(o.recs);
     for(const rec of L){const m=fit(heard,rec), ar=tsim(o.artist,rec.artistName), v=S.votes[o.k], votes=v?.from.size||0, few=keys(heard).length<6;  // plenty of words that don't fit outweigh a repeated guess
       const proven=m.hits>=4&&m.score>=.5, agreed=ar>=.5&&tsim(o.title,rec.trackName)>=.75&&(few||m.score>=.25||votes>=4)&&(votes>=2&&v.p>=.9||o.c>=.85);
-      const s=m.score*Math.min(m.hits,10)**.4+ar*.25+(rec.syncedLyrics?.2:0)+(proven?1:0); if((proven||agreed)&&(!best||s>best.s)) best={s,rec,m}}
+      const s=m.score*Math.min(m.hits,10)**.4+(v?ar*.25:0)+(rec.syncedLyrics?.6:0)+(proven?1:0); if((proven||agreed)&&(!best||s>best.s)) best={s,rec,m}}
   }));
   note((clip?'clip '+clip+': ':'')+list.map(o=>o.title).join(' / ')+(best?' => '+best.rec.trackName+' ('+best.m.hits+' words match)':' => none proven'));
   return best?.rec||null;
