@@ -34,16 +34,16 @@ header button{background:var(--bg)}
 #hello h1{font-size:clamp(32px,7vw,52px);line-height:1.05;margin:0 0 10px;font-weight:700;text-wrap:balance}
 #hello p{margin:0 0 18px;max-width:60ch}
 #acts{display:flex;flex-wrap:wrap;gap:10px}#acts button{min-height:56px;padding:8px 24px;font-size:18px}
-#live{display:grid;grid-template-columns:auto minmax(0,1fr);gap:20px;align-items:center;margin:0 0 14px}
-#nowc{background:var(--hot);color:var(--on);border-radius:14px;padding:12px 20px 14px;text-align:center;min-width:138px}#nown{font-size:clamp(60px,17vw,104px);line-height:.95;display:block}#nowd svg{width:104px;height:108px;display:block;margin:6px auto 0}
-#lside b{display:block;font-size:26px;line-height:1.1}#lkey{color:var(--dim)}#lset{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}#lset .sh{background:var(--deep)}#lset .sh.on{background:var(--hot)}
+#live{display:grid;grid-template-columns:minmax(0,150px) minmax(0,1fr);gap:16px;align-items:start;margin:0 0 14px}
+#nowc{background:var(--hot);color:var(--on);border-radius:14px;padding:12px 8px 14px;text-align:center}#nown{font-size:84px;line-height:84px;display:block}#nown.long{font-size:44px}#nowd svg{width:104px;height:108px;display:block;margin:6px auto 0}
+#lside b{display:block;font-size:26px;line-height:1.1}#lcr{display:flex;gap:6px;align-items:center;margin-bottom:4px}#lcr b{margin-right:auto}#lcr b{white-space:nowrap}#lcr button{flex:none;width:44px;padding:0;font-size:20px}#lkey{color:var(--dim)}#lset{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}#lset .sh{background:var(--deep)}#lset .sh.on{background:var(--hot)}
 .liveon #strings{height:22%;min-height:110px}.liveon #big,.liveon #sub{display:none}
 #heard{min-height:27px;color:var(--hot);font-weight:600}
 </style>
 <main id="idle"><svg id="strings" aria-hidden="true" preserveAspectRatio="none"></svg>
 <div id="hello"><h1 id="big">Start singing. Get easy chords.</h1>
 <p id="sub">Tap start and sing. In a few seconds you see which open chord to play and where to put the capo.</p>
-<div id="live" hidden><div id="nowc"><span class="c" id="nown"></span><div id="nowd"></div></div><div id="lside"><b id="lcapo"></b><span id="lkey"></span><div id="lset"></div></div></div>
+<div id="live" hidden><div id="nowc"><span class="c" id="nown"></span><div id="nowd"></div></div><div id="lside"><div id="lcr"><b id="lcapo"></b><button id="lm" aria-label="Capo down">−</button><button id="lp" aria-label="Capo up">+</button></div><span id="lkey"></span><div id="lset"></div></div></div>
 <p id="heard"></p>
 <div id="acts"><button class="go" id="start">Start singing</button><button id="addkey" hidden>Add lyrics (free key)</button><button id="demo">Play a demo</button></div></div></main>
 
@@ -238,20 +238,20 @@ function finish(by,used,capo,cover,ok){
 }
 class Tracker{
   constructor(lines){this.lines=lines;this.w=[];this.at=[];lines.forEach((l,i)=>{const k=keys(l.text);k.forEach((x,j)=>{this.w.push(x);this.at.push([i,(j+1)/k.length])})});
-    this.timed=lines.every(l=>l.t!=null);this.line=0;this.match=0;this.anchor=null}
+    this.rate=1; if(!lines.every(l=>l.t!=null)){let t=0;for(const l of lines){l.t=t;t+=1+l.text.split(/\s+/).length*.5} this.est=true} this.timed=true;this.line=0;this.match=0;this.anchor=null}
   hear(text,now){ // returns true when the words fit this song
     const h=keys(text).slice(-8); if(h.length<2) return null;
     const r=locate(h,this.w,j=>{const d=this.at[j][0]-this.match;return d<0?Math.min(.25,.05-d*.02):Math.min(.2,d*.015)});
     if(r.end<0||r.score<.45||r.hits<2) return false;
     const [ln,f]=this.at[r.end], d=ln-this.match;
-    if((d<-1||d>6)&&(r.score<.6||r.hits<4)) return false;
+    if((d<-1||d>6)&&(r.score<.52||r.hits<4)) return false;
     this.match=ln; this.line=f>.95&&ln<this.lines.length-1?ln+1:ln;
-    if(this.timed){const t=this.lines[ln].t,e=this.lines[ln+1]?.t??t+4;this.anchor={t:t+Math.min(e-t,8)*f+.5,at:now}}
+    if(this.timed){const t=this.lines[ln].t,e=this.lines[ln+1]?.t??t+4;const nt=t+Math.min(e-t,8)*f+.5, a=this.anchor, dt=(now-a?.at)/1000, q=a?(nt-a.t)/dt:0; if(dt>5&&dt<40&&q>.6&&q<1.6)this.rate=this.rate*.6+q*.4; this.anchor={t:nt,at:now}}
     return true;
   }
   tick(now,cap=2){ // keep moving on the record's timing between recognised phrases
     if(!this.anchor) return this.line;
-    const t=this.anchor.t+(now-this.anchor.at)/1000; let i=this.line;
+    const t=this.anchor.t+(now-this.anchor.at)/1000*this.rate; let i=this.line;
     while(i+1<this.lines.length&&this.lines[i+1].t<=t&&i+1<=this.match+cap) i++;
     return this.line=i;
   }
@@ -274,14 +274,46 @@ class Harmony{
     if(this.key&&cur&&best.v<cur.v+(tot<8?.05:.1)) return; if(best.v<.45) return;
     if(this.key&&this.key.r===best.r&&this.key.m===best.m) return;
     this.key=best; const d=best.m?[[0,1,.1],[8,0,.04],[3,0,.02],[10,0,.04],[5,1,0]]:[[0,0,.12],[7,0,.05],[9,1,.02],[5,0,.05],[2,1,-.08]];
-    const abs=d.map(([i,m,p])=>({r:mod(best.r+i),m:!!m,p})), nm=c=>NAME[c.r]+(c.m?'m':''), a=arrange([0,0,1,2,3].map(i=>nm(abs[i])));
-    this.capo=a.capo; this.set=abs.map(c=>{const x=shape({r:mod(c.r+a.t),m:c.m});return {...c,name:x[0],frets:x[1]}}); this.now=null; this.since=-9;
+    this.d=d; const abs=d.map(([i,m,p])=>({r:mod(best.r+i),m:!!m,p})), nm=c=>NAME[c.r]+(c.m?'m':''), a=arrange([0,0,1,2,3].map(i=>nm(abs[i])));
+    this.best=a.capo; this.set=abs; this.now=null; this.since=-9; this.fret(this.own??a.capo);
   }
+  fret(n){this.capo=n; for(const c of this.set){const x=shape({r:mod(c.r-n),m:c.m});c.name=x[0];c.frets=x[1]} this.v=(this.v||0)+1} // same sound, shapes for this capo
   pick(){
     if(!this.key||this.t-this.since<1.5) return; let best=null;
     for(const c of this.set){let v=c.p+(c===this.now?.14:0),w=0,x=0; for(const [t,pc,q] of this.f){const k=q*(t>this.t-1.2?1:.4), i=mod(pc-c.r); w+=k; x+=k*(i===0?1:i===(c.m?3:4)?.95:i===7?.8:-.25)} v+=w?x/w:0; if(!best||v>best.v) best={c,v}}
     if(best.c!==this.now){this.now=best.c;this.since=this.t}
   }
+}
+// In-place FFT, power-of-two sizes
+function fft(re,im){const n=re.length;for(let i=1,j=0;i<n;i++){let b=n>>1;for(;j&b;b>>=1)j^=b;j^=b;if(i<j){[re[i],re[j]]=[re[j],re[i]];[im[i],im[j]]=[im[j],im[i]]}}
+  for(let l=2;l<=n;l<<=1){const a=-2*Math.PI/l,h=l>>1;for(let k=0;k<h;k++){const c=Math.cos(a*k),s=Math.sin(a*k);for(let i=k;i<n;i+=l){const x=re[i+h]*c-im[i+h]*s,y=re[i+h]*s+im[i+h]*c;re[i+h]=re[i]-x;im[i+h]=im[i]-y;re[i]+=x;im[i]+=y}}}}
+// Sung note in a noisy room: learns the room's own sound, then looks for a voice's evenly spaced overtones above it.
+class PitchTracker{
+  constructor(){this.N=4096;this.prev=new Float32Array(0);this.floor=null;this.w=null;this.last=-1}
+  push(y){
+    const N=this.N,x=new Float32Array(this.prev.length+y.length);x.set(this.prev);x.set(y,this.prev.length);this.prev=y.slice();
+    let e=0;for(const v of x)e+=v*v;if(e/x.length<2.5e-7){this.last=-1;return -1}
+    const L=Math.min(x.length,N),re=new Float32Array(N),im=new Float32Array(N);for(let i=0;i<L;i++)re[i]=x[i]*(.5-.5*Math.cos(2*Math.PI*i/L));fft(re,im);
+    const B=1024,m=new Float32Array(B);for(let i=0;i<B;i++)m[i]=Math.hypot(re[i],im[i]);              // up to 4 kHz
+    const s=new Float32Array(B);let run=0;const H=14;for(let i=0;i<B+H;i++){if(i<B)run+=m[i];if(i>=2*H+1)run-=m[i-2*H-1];if(i>=H)s[i-H]=run/(2*H+1)} // local average across frequency
+    if(!this.floor)this.floor=s.slice();else for(let i=0;i<B;i++)this.floor[i]=Math.min(s[i],this.floor[i]*1.012);
+    const z=new Float32Array(B);for(let i=4;i<B;i++){const b=Math.max(this.floor[i]*1.6,s[i]*1.2,1e-9);z[i]=Math.min(6,Math.max(0,m[i]/b-1))}
+    const at=f=>{const k=f*N/16000,i=Math.round(k);let v=0;for(let j=i-1;j<=i+1;j++)if(j>0&&j<B)v=Math.max(v,z[j]);return v};
+    let best=0,bf=0;for(let q=43;q<=83;q+=.25){const f=440*2**((q-69)/12);let v=0,w=0;for(let h=1;h<=8&&f*h<3900;h++){const c=.86**(h-1);v+=c*at(f*h);w+=c}
+      v/=w;for(let h=1;h<=4;h++)v-=.09*at(f*(h-.5)); if(this.last>=0&&Math.abs(q-this.last)<1.2)v+=.12; if(v>best){best=v;bf=q}}
+    if(best<1){this.last=-1;return -1}
+    let num=0,den=0;const f=440*2**((bf-69)/12);for(let h=1;h<=5;h++){const k=Math.round(f*h*N/16000);let p=k;for(let j=k-2;j<=k+2;j++)if(j>0&&j<B-1&&z[j]>z[p])p=j;if(p>0&&p<B-1&&z[p]>.8){const a=m[p-1],b=m[p],c=m[p+1],d=(a-c)/(2*(a-2*b+c)||1),fr=(p+Math.max(-.5,Math.min(.5,d)))*16000/N/h;if(Math.abs(12*Math.log2(fr/f))<.6){num+=fr*z[p];den+=z[p]}}}
+    this.last=den?69+12*Math.log2(num/den/440):bf;return this.last;
+  }
+}
+// Take steady room noise (fans, traffic, hum) out of a clip before it is sent off, leaving the voice.
+function denoise(x){
+  const N=512,H=128,B=N/2+1,F=Math.floor((x.length-N)/H); if(F<20) return x; const M=[],R=[],I=[],w=Float32Array.from({length:N},(_,i)=>.5-.5*Math.cos(2*Math.PI*i/N));
+  for(let f=0;f<F;f++){const re=new Float32Array(N),im=new Float32Array(N);for(let i=0;i<N;i++)re[i]=x[f*H+i]*w[i];fft(re,im);R.push(re);I.push(im);M.push(Float32Array.from({length:B},(_,k)=>Math.hypot(re[k],im[k])))}
+  const fl=Float32Array.from({length:B},(_,k)=>{const a=Float32Array.from(M,m=>m[k]).sort();return a[Math.floor(a.length*.2)]*2.6}), y=new Float32Array(x.length); let g0=new Float32Array(B).fill(1);
+  for(let f=0;f<F;f++){const g=new Float32Array(B);for(let k=0;k<B;k++){const q=fl[k]/(M[f][k]+1e-9);g[k]=Math.max(.12,Math.max(Math.sqrt(Math.max(0,1-q*q)),g0[k]*.7));if(k*16000/N<90)g[k]*=.1}g0=g;
+    const re=R[f],im=I[f];for(let k=0;k<B;k++){re[k]*=g[k];im[k]*=-g[k];if(k&&k<N/2){re[N-k]*=g[k];im[N-k]*=-g[k]}}fft(re,im);for(let i=0;i<N;i++)y[f*H+i]+=re[i]*w[i]/N/1.5}
+  return y;
 }
 function wav(f){const b=new ArrayBuffer(44+f.length*2),v=new DataView(b),s=(o,t)=>[...t].forEach((c,i)=>v.setUint8(o+i,c.charCodeAt(0)));
   s(0,'RIFF');v.setUint32(4,36+f.length*2,true);s(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,16000,true);v.setUint32(28,32000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);s(36,'data');v.setUint32(40,f.length*2,true);
@@ -388,7 +420,7 @@ async function loadModels(){
 }
 async function gem(parts,kind='big'){
   if(!models) await (loadModels.p||=loadModels().finally(()=>loadModels.p=null));
-  const list={small:[...models.small,...models.big],big:[...models.big,...models.small],ear:models.ear,web:models.web}[kind], text=kind==='ear'; let err=null;
+  const list={small:[...models.small,...models.big],check:models.small,big:[...models.big,...models.small],ear:models.ear,web:models.web}[kind], text=kind==='ear'; let err=null;
   for(const m of list){
     if(rest[m+kind]>Date.now()||rest[m]>Date.now()) continue;
     const body={contents:[{role:'user',parts}]}; if(!text) body.generationConfig={temperature:.2,...(kind==='web'?{}:{responseMimeType:'application/json'})}; if(kind==='web') body.tools=[{google_search:{}}];
@@ -416,17 +448,18 @@ async function getChords(song){
 }
 // ---------- Microphone: raw audio for identifying ----------
 const mic={async on(){
-    if(this.st?.getAudioTracks()[0]?.readyState==='live'&&this.ctx.state==='running') return; this.off(); this.buf=[];this.voiced=0;this.loud=0;
+    if(this.st?.getAudioTracks()[0]?.readyState==='live'&&this.ctx.state==='running') return; this.off(); this.buf=[];this.voiced=0;this.loud=0;this.gap=false;this.voiceAt=performance.now();this.pt=new PitchTracker();
     const st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:true}});
     this.st=st; const C=this.ctx=new (self.AudioContext||webkitAudioContext)(); await Promise.race([C.resume(),wait(1500)]);
     const src=C.createMediaStreamSource(st), p=this.p=C.createScriptProcessor(4096,1,1), k=C.sampleRate/16000; let px=0,py=0; this.at=performance.now();
     p.onaudioprocess=e=>{const x=e.inputBuffer.getChannelData(0),n=Math.floor(x.length/k),y=new Float32Array(n);let s=0;
       for(let i=0;i<n;i++){let a=0,c=0;for(let j=Math.floor(i*k);j<Math.floor((i+1)*k);j++){a+=x[j];c++}a/=c||1;py=a-px+.97*py;px=a;y[i]=py;s+=py*py} // also cuts rumble
-      const rms=Math.sqrt(s/n), md=midi(y), q=md<0?-1:mod(Math.round(md)); S.har?.push(md,n/16000); this.at=performance.now(); this.loud=Math.max(this.loud*.97,rms); S.level=Math.max(S.level*.85,Math.max(0,Math.min(1,(20*Math.log10(rms+1e-6)+66)/42)));
+      const rms=Math.sqrt(s/n), md=this.pt.push(y), q=md<0?-1:mod(Math.round(md)); S.har?.push(md,n/16000); this.at=performance.now(); this.loud=Math.max(this.loud*.97,rms); S.level=Math.max(S.level*.85,Math.max(0,Math.min(1,(20*Math.log10(rms+1e-6)+66)/42)));
+      if(md>=0){if(this.at-this.voiceAt>2200){this.gap=true;this.buf=this.buf.slice(-4)} this.voiceAt=this.at} // singing again after a pause: maybe a new song, so forget the old audio
       this.buf.push(y); while(this.buf.length>16000*16/n) this.buf.shift();
-      if(q>=0){S.hist[q]++;this.voiced+=n/16000}else if(rms>.0025) this.voiced+=n/16000; else if(rms>.0004) this.voiced+=n/16000*.2}; // faint voices still count, slowly
+      if(q>=0){S.hist[q]++;this.voiced+=n/16000}else if(rms>.0025) this.voiced+=n/16000*.4; else if(rms>.0004) this.voiced+=n/16000*.2}; // faint voices still count, slowly
     src.connect(p);p.connect(C.destination)},
-  take(){const n=this.buf.reduce((a,b)=>a+b.length,0),o=new Float32Array(n);let i=0;for(const b of this.buf){o.set(b,i);i+=b.length}
+  take(sec=16,clean=false){const B=this.buf.slice(-Math.ceil(sec*16000/(this.buf[0]?.length||1365))),n=B.reduce((a,b)=>a+b.length,0);let o=new Float32Array(n),i=0;for(const b of B){o.set(b,i);i+=b.length} if(clean)o=denoise(o);
     const a=Float32Array.from(o.filter((_,i)=>i%8===0),Math.abs).sort(), t=a[Math.floor(a.length*.985)]||1, g=Math.min(400,.45/t);return o.map(x=>Math.tanh(x*g))}, // loudness from the voice, not from knocks
   off(){this.st?.getTracks().forEach(t=>t.stop());this.p?.disconnect();this.ctx?.close().catch(()=>{});this.st=null;this.ctx=null;S.level=0}};
 addEventListener('pointerdown',()=>mic.ctx?.resume());
@@ -445,9 +478,10 @@ function view(){const nokey=!cfg.key&&!preview;$('addkey').hidden=!nokey;const s
   $('sub').textContent=S.mode==='idle'?(preview?'This is a preview: the demo plays here, but the microphone only works once the page is on its own web address.':'Tap start and sing. In a few seconds you see which open chord to play and where to put the capo, and it changes as you sing.'+(nokey?' Add a free Gemini key and it also looks up the song to show its lyrics.':' If it knows the song, the lyrics appear too.')):'Sing one line and the first chord appears here.'}
 
 // ---------- Listening for a song ----------
-async function listen(msg){
+const newHar=()=>{const h=new Harmony();h.own=S.har?.own;return h};
+async function listen(msg,keep){
   const run=++S.run; S.mode='listen'; ear.stop(); S.hist.fill(0); $('heard').textContent=''; say(msg||'Listening for a song'); view();
-  S.har=new Harmony(); S.votes={}; S.said=''; note('--- listening'); cfg.key?byAudio(run):byTune(run);
+  if(!keep){S.har=newHar(); S.votes={}; S.said='';} note('--- listening'); cfg.key?byAudio(run):byTune(run);
 }
 async function byAudio(run){
   try{await mic.on()}catch(e){return run===S.run&&fail(e.name==='NotFoundError'?'No microphone found on this device.':'The microphone is blocked. Allow it for this page in the browser, then tap start.')}
@@ -458,11 +492,12 @@ async function byAudio(run){
     if(performance.now()-mic.at>3000){say('The microphone paused. Tap the screen once.');if(mic.st?.getAudioTracks()[0]?.readyState!=='live'||performance.now()-mic.at>9000){try{await mic.on()}catch{}}continue}
     if(mic.voiced<need){if(!n&&Date.now()-began>6000&&mic.loud<.0008&&!warned++){say('The microphone hears almost nothing. Move closer.');note('mic level very low')}continue} mic.voiced=0;
     try{
-      say('Working out the song'); const pcm=mic.take(), a=clip(pcm), end=performance.now(); note('clip '+(n+1)+', level '+Math.round(20*Math.log10(mic.loud+1e-6))+' dB');
+      say('Working out the song'); const pcm=mic.take(), a=clip(mic.take(16,true)), a0=clip(pcm), end=performance.now(); note('clip '+(n+1)+', level '+Math.round(20*Math.log10(mic.loud+1e-6))+' dB');
       let fatal=null; const soft=p=>p.catch(e=>{if(e.key)throw e;fatal=e;return null});
-      const [g,plain]=await Promise.all([soft(identify(a,S.said,'small')),models?.ear.length===0?null:soft(gem([a],'ear')).then(t=>{show(t);return t})]); if(!live()) return;
+      const [g,plain]=await Promise.all([soft(identify(a,S.said,'small')),models?.ear.length===0?null:soft(gem([a0],'ear')).then(t=>{show(t);return t})]); if(!live()) return;
       if(!g&&!plain&&fatal) throw fatal;
       let W=[g?.words,plain].map(x=>String(x||'').trim()).filter(Boolean), lang=g?.lang; note('heard: '+(W.join(' | ')||'no words'));
+      if(S.song&&W.some(w=>keys(w).length>3)&&!W.some(w=>fits(w,S.song.rec))){S.song=null;view()} // the old sheet makes way
       show(W.slice().sort((x,y)=>y.length-x.length)[0]); if(!W.length&&!g?.songs?.length){say('Listening. Sing a little louder or closer');need=5;continue}
       n++; const add=w=>{S.said=(S.said+' '+w).trim().split(/\s+/).slice(-50).join(' ')}; if(W[0]) add(W[0]);
       const go=async c=>{const hit=await resolve(c,[...W,S.said],n);if(!live())return true;if(hit){open(hit,W.slice().sort((x,y)=>fit(y,hit).score-fit(x,hit).score)[0],lang,end);return true}};
@@ -471,7 +506,7 @@ async function byAudio(run){
       const longest=()=>W.slice().sort((x,y)=>y.length-x.length)[0]||'', enough=longest().split(/\s+/).length>3;
       if(enough){say('Checking the words');const hit=await byTitle(W);if(!live())return;if(hit)return open(hit,longest(),lang,end)}
       // Hard clip: ask a stronger model about the same audio, then outside lookups
-      const h=models.big.every(m=>rest[m]>Date.now()||rest[m+'big']>Date.now())?null:(say('Listening harder'),await soft(identify(a,S.said,'big'))); if(!live()) return;
+      const h=models.big.every(m=>rest[m]>Date.now()||rest[m+'big']>Date.now())?null:(say('Listening harder'),await soft(identify(n%2?a0:a,S.said,'big'))); if(!live()) return;
       if(h){if(h.words){W=[...W,h.words];note('stronger model heard: '+h.words);show(h.words)} if(await go(tag(h,'big'))) return}
       if(enough){say('Searching the web for the words');const b=await webWords(longest()).catch(()=>[]);if(!live())return;if(b.length&&await go(b)) return}
       if(enough&&(cfg.audd||n%2===0)){const l=await audd.line(longest());if(!live())return;if(await go(l)) return}
@@ -490,6 +525,9 @@ async function byTitle(W){
   note('titles tried: '+top.slice(0,4).join(' / ')+(best?' => '+best.x.trackName:'')); return best?.x||null;
 }
 // Fetch real lyrics for every suggested song and keep the one that fits what was sung.
+// Noise breaks lines up, so also count longer words that turn up anywhere in the lyrics.
+function scatter(heard,rec){const H=[...new Set(keys(heard).filter(w=>w.length>3))]; if(H.length<6) return false; const L=[...new Set(parseLyrics(rec).flatMap(l=>keys(l.text)).filter(w=>w.length>3))]; const n=H.filter(w=>L.some(x=>sim(w,x)>=.78)).length; return n>=6&&n/H.length>=.6}
+const fits=(w,rec)=>{const m=fit(w,rec);return m.hits>=3&&m.score>=.42||scatter(w,rec)};
 async function resolve(cands,heard,clip){
   heard=[].concat(heard).filter(Boolean); const fitAll=x=>heard.map(h=>fit(h,x)).reduce((a,b)=>b.score*Math.min(b.hits,10)**.4>a.score*Math.min(a.hits,10)**.4?b:a,{score:0,hits:0});
   const by=new Map();
@@ -503,7 +541,7 @@ async function resolve(cands,heard,clip){
     const seen=new Set(), L=[...a,...b].filter(x=>!seen.has(x.id)&&seen.add(x.id)&&tsim(o.title,x.trackName)>=.5).sort((x,y)=>!!y.syncedLyrics-!!x.syncedLyrics).slice(0,14).concat(o.recs);
     for(const rec of L){const m=fitAll(rec), ar=tsim(o.artist,rec.artistName), v=S.votes[o.k], votes=v?.from.size||0, few=Math.max(0,...heard.map(h=>keys(h).length))<6;  // plenty of words that don't fit outweigh a repeated guess
       const proven=m.hits>=4&&m.score>=(clip>1?.43:.5)||clip>1&&m.hits>=6&&m.score>=.36, agreed=ar>=.5&&tsim(o.title,rec.trackName)>=.75&&(few||m.score>=.22)&&(votes>=2&&v.p>=.7||o.c>=(few&&clip>1?.6:.8)||clip>2&&votes>=3);
-      const s=m.score*Math.min(m.hits,10)**.4+(v?ar*.25:0)+(rec.syncedLyrics?.6:0)+(proven?1:0); if((proven||agreed)&&(!best||s>best.s)) best={s,rec,m,proven}}
+      const bag=v&&scatter(heard.join(' '),rec), s=(bag?.4:0)+m.score*Math.min(m.hits,10)**.4+(v?ar*.25:0)+(rec.syncedLyrics?.6:0)+(proven?1:0); if((proven||agreed||bag)&&(!best||s>best.s)) best={s,rec,m,proven:proven||bag}}
   }));
   note((clip?'clip '+clip+': ':'')+list.map(o=>o.title).join(' / ')+(best?' => '+best.rec.trackName+' ('+best.m.hits+' words match)':' => none proven'));
   S.guess=!!best&&!best.proven; return best?.rec||null;
@@ -545,8 +583,9 @@ async function open(rec,heard,lang,at){ const tag=S.guess?'Best guess · ':''; S
   }
   S.mode='follow';S.free=false;S.miss=0;S.lastHit=now; if(heard) S.tr.hear(heard,at||now); note('showing: '+rec.trackName+' · '+rec.artistName);
   if(!S.tr.anchor&&S.tr.timed&&!SR) S.tr.anchor={t:S.tr.lines[0].t,at:now};
-  view(); paint(true); say(tag+S.song.artist); if(SR) mic.off();
-  const L=/^[a-z]{2,3}(-|$)/i.test(lang||'')?lang:hit?.lang; ear.start(scriptLang(S.song.lines,L),words);
+  view(); paint(true); say(tag+S.song.artist);
+  const L=/^[a-z]{2,3}(-|$)/i.test(lang||'')?lang:hit?.lang; S.lang=scriptLang(S.song.lines,L); S.audio=!!cfg.key; S.missAt=0;
+  if(S.audio) followAudio(run); if(!S.audio||!phone){if(!S.audio)mic.off(); ear.start(S.lang,words)}
   const save=()=>{const m=store.get('songs',{}); delete m[rec.id]; m[rec.id]={rec,chords:S.song?.id===rec.id?S.song.chords:null,lang:L}; const ks=Object.keys(m); if(ks.length>40) delete m[ks[0]]; store.set('songs',m);};
   const song=S.song, tell=t=>{if(S.song===song)say(tag+song.artist+(t?' · '+t:''))};
   if(!song.chords?.sheet&&!song.tried){song.tried=true; tell('finding a chord sheet');
@@ -558,23 +597,46 @@ async function open(rec,heard,lang,at){ const tag=S.guess?'Best guess · ':''; S
   tell(song.chords?song.chords.sheet?'':'chords worked out by AI':web.limited?'free chord search is busy, trying again shortly':'no chord sheet found');
   save();
 }
+// With a Gemini key the mic stays on: every few seconds a short clip checks the place in the song, or catches a new one.
+async function followAudio(run){
+  try{await mic.on()}catch(e){S.free=true;note('mic blocked: lyrics scroll by time');if(!S.tr.anchor)S.tr.anchor={t:S.tr.lines[0].t-3,at:performance.now()};return}
+  let bad=0,last=performance.now(); mic.voiced=0;mic.gap=false; const live=()=>run===S.run&&S.mode==='follow';
+  while(live()){
+    await wait(250); if(!live()) return; const now=performance.now();
+    if(now-mic.at>3000){if(now-mic.at>9000){try{await mic.on()}catch{}}continue}
+    if(!(bad||mic.gap?mic.voiced>=3.5:mic.voiced>=5&&now-last>=11000)) continue;
+    const gap=mic.gap; mic.voiced=0;mic.gap=false;last=now; const raw=mic.take(gap||bad?12:9), a=clip(mic.take(gap||bad?12:9,true)); let g=null,plain='';
+    try{[g,plain]=await Promise.all([identify(a,'',bad?'small':'check').catch(e=>{if(e.key)throw e;return null}),bad||gap?gem([clip(raw)],'ear').catch(()=>''):'']); if(!g&&!plain) plain=await gem([clip(raw)],'ear')}
+    catch(e){note('check: '+e.message);if(e.key||e.status===429){last=now+20000;if(SR&&!ear.id&&!phone)ear.start(S.lang,words)}continue}
+    if(!live()) return; const W=[g?.words,plain].map(x=>String(x||'').trim()).filter(Boolean); if(!W.length) continue; const long=W.slice().sort((x,y)=>y.length-x.length)[0];
+    const tail=W.map(w=>w.split(/\s+/).slice(-9).join(' ')); let ok=false; for(const w of tail) if(S.tr.hear(w,now)===true){ok=true;break} ok||=tail.some(w=>fits(w,S.song.rec));
+    if(ok){bad=0;S.miss=0;S.lastHit=now;paint();continue}
+    if(keys(long).length<4) continue;
+    if(!bad++){S.votes={};S.said='';S.hist.fill(0);S.har=newHar()} S.said=(S.said+' '+long).trim(); note('not this song: '+W.join(' | ')); say('New song? Checking');
+    const tag=x=>x.filter(c=>tsim(cleanT(S.song.title),c.title||'')<.8); let hit=await resolve(tag((g?.songs||[]).map(x=>({...x,src:'small'}))),[...W,S.said],bad).catch(()=>null);
+    if(!hit&&live()) hit=await byTitle(W).catch(()=>null); if(!live()) return;
+    if(hit&&hit.id!==S.song.id) return open(hit,long,g?.lang,now);
+    if(bad>1){S.song=null;return listen('New song, keep singing',true)}
+  }
+}
+const phone=/Android|iPhone|iPad/i.test(navigator.userAgent);
 function words(text,final){
   if(S.mode!=='follow') return; const w=text.toLowerCase().trim(), now=performance.now();
   if(final&&w.split(/\s+/).length<=4&&/\b(wrong|next|new|change) song\b/.test(w)) return /wrong/.test(w)?wrong():next();
-  const ok=S.tr.hear(text,now); if(ok){S.miss=0;S.lastHit=now;paint()}
-  else if(ok===false&&final&&++S.miss>=4) listen('New song? Listening');
+  const ok=S.tr.hear(text,now); if(ok){S.miss=0;S.missAt=0;S.lastHit=now;paint()}
+  else if(ok===false&&!cfg.key){S.missAt||=now; if(final)S.miss++; if((S.miss>=2||now-S.missAt>9000)&&now-S.lastHit>7000){S.song=null;listen('New song, keep singing')}}
 }
 const next=()=>{S.song=null;listen()};
 function wrong(){if(!S.song)return;const m=store.get('songs',{});delete m[S.song.id];store.set('songs',m);S.ban.set(keys(S.song.title).join(' '),Date.now()+180000);S.song=null;listen('Sorry, listening again')}
 function layout(){
   const s=S.song,ch=s.chords; $('title').textContent=s.title;
-  if(ch){const list=s.lines.flatMap(l=>(ch.by[l.text]||[]).map(p=>p[1])), sh=sungShift(S.hist,ch.key), cs=ch.sheet, own=cs?.easy&&mod(cs.capo+(sh||0))<=7, a=own?{t:mod(-cs.capo),capo:mod(cs.capo+(sh||0))}:arrange(list,sh||0);
-    s.t=a.t;S.capo=a.capo;$('capow').textContent=sh?'moved to match the singers':cs?own?'as in the chord sheet':'made easy from the sheet':'to match the record';s.names=x=>shape({r:mod(parseChord(x).r+s.t),m:parseChord(x).m});}
+  if(ch){const list=s.lines.flatMap(l=>(ch.by[l.text]||[]).map(p=>p[1])), sh=s.shFor===ch?s.sh:(s.shFor=ch,s.sh=sungShift(S.hist,ch.key)), cs=ch.sheet, own=cs?.easy&&mod(cs.capo+(sh||0))<=7, a=own?{t:mod(-cs.capo),capo:mod(cs.capo+(sh||0))}:arrange(list,sh||0);
+    s.key=ch.key; s.snd=mod(a.t+a.capo); s.best=a.capo; s.why=sh?'moved to match the singers':cs?own?'as in the chord sheet':'made easy from the sheet':'to match the record'; S.capo=s.own??a.capo; s.t=mod(s.snd-S.capo); s.names=x=>shape({r:mod(parseChord(x).r+s.t),m:parseChord(x).m});}
   const box=$('lines');box.className=ch?'':'nochord';box.replaceChildren(...s.lines.map(l=>{
     const d=document.createElement('div');d.className='l';const at={};if(ch)for(const [i,c] of ch.by[l.text]||[]){const n=s.names(c)[0];at[i]=at[i]?at[i]+' '+n:n}
     const ws=l.text.split(/\s+/);for(const i in at)if(+i>=ws.length){at[ws.length-1]=(at[ws.length-1]?at[ws.length-1]+' ':'')+at[i]}
     ws.forEach((w,i)=>{const x=document.createElement('span');x.className='w';const b=document.createElement('b');b.textContent=at[i]||'';x.append(b,w);d.append(x)});return d}));
-  const fits=!ch&&S.har?.key?S.har:null; if(fits){S.capo=fits.capo;$('capow').textContent='chords that fit your key'} $('capo').hidden=!ch&&!fits; const sl=$('srcl'); sl.hidden=!ch?.src; if(ch?.src){sl.href=ch.src;sl.textContent='Chords: '+host(ch.src)} const seen=new Map(fits?fits.set.map(c=>[c.name,c.frets]):[]); if(ch)for(const l of s.lines)for(const p of ch.by[l.text]||[]){const n=s.names(p[1]);seen.set(n[0],n[1])}
+  const fits=!ch&&S.har?.key?S.har:null; s.fits=fits; if(fits){s.best=fits.best;S.capo=fits.capo;s.why='chords that fit your key'} $('capo').hidden=!ch&&!fits; const sl=$('srcl'); sl.hidden=!ch?.src; if(ch?.src){sl.href=ch.src;sl.textContent='Chords: '+host(ch.src)} const seen=new Map(fits?fits.set.map(c=>[c.name,c.frets]):[]); if(ch)for(const l of s.lines)for(const p of ch.by[l.text]||[]){const n=s.names(p[1]);seen.set(n[0],n[1])}
   $('shapes').innerHTML=[...seen].map(([n,f])=>`<div class="sh" data-c="${n}"><span class="c">${n}</span>${diagram(f)}</div>`).join(''); capo(0); S.shown=-1;
 }
 function diagram(f){
@@ -583,7 +645,11 @@ function diagram(f){
   a.forEach((x,i)=>{const X=9+i*8;s+=x==='x'?`<path d="M${X-2.5} 3l5 5m0-5l-5 5"/>`:+x===0?`<circle cx="${X}" cy="5.5" r="2.5" fill="none"/>`:`<circle cx="${X}" cy="${7+(x-base+1)*10}" r="3.6" fill="currentColor"/>`});
   if(base>1)s+=`<text x="0" y="20" font-size="10" fill="currentColor" stroke="none">${base}</text>`;
   return `<svg viewBox="0 0 54 56" stroke="currentColor" stroke-width="1" aria-hidden="true">${s}</svg>`}
-function capo(d){S.capo=Math.max(0,Math.min(11,S.capo+d));$('capot').textContent=S.capo?'Capo '+S.capo:'No capo';if(d)$('capow').textContent='set by you'}
+const capoName=n=>n?'Capo '+n:'No capo';
+function capo(d){ // moving the capo keeps the sound and changes the shapes
+  const s=S.song; if(d&&s){const n=Math.max(0,Math.min(11,S.capo+d)); if(n===S.capo) return; s.own=n; if(s.fits){s.fits.own=n;s.fits.fret(n)} layout(); paint(true); return}
+  $('capot').textContent=capoName(S.capo); $('capow').textContent=s?(S.capo===s.best?s.why:'easiest: '+capoName(s.best).toLowerCase()):''}
+function liveCapo(d){const h=S.har;if(!h?.key)return;h.own=Math.max(0,Math.min(11,h.capo+d));h.fret(h.own)}
 function paint(force){
   const i=S.tr.line;if(i===S.shown&&!force)return;S.shown=i;const n=$('lines').children;
   [...n].forEach((e,j)=>{e.className='l'+(j===i?' now':j<i?' past':'')});
@@ -593,10 +659,11 @@ function paint(force){
 const chip=c=>`<div class="sh" data-c="${c.name}"><span class="c">${c.name}</span>${diagram(c.frets)}</div>`;
 let liveKey=null,liveNow=null;
 setInterval(()=>{const h=S.har,on=S.mode==='listen'&&!S.song&&!!h?.key; $('live').hidden=!on; $('idle').classList.toggle('liveon',on); if(!on){liveKey=liveNow=null;return}
-  if(liveKey!==h.key){liveKey=h.key;liveNow=null;$('lcapo').textContent=h.capo?'Capo '+h.capo:'No capo';$('lkey').textContent='You are singing in '+NAME[h.key.r]+(h.key.m?' minor':'')+'. These chords fit:';$('lset').innerHTML=h.set.map(chip).join('')}
-  if(h.now&&liveNow!==h.now){liveNow=h.now;$('nown').textContent=h.now.name;$('nowd').innerHTML=diagram(h.now.frets);for(const c of $('lset').children)c.classList.toggle('on',c.dataset.c===h.now.name)}},120);
-setInterval(()=>{if(!S.tr||(S.mode!=='follow'&&S.mode!=='demo'))return;const now=performance.now();S.tr.tick(now,S.mode==='demo'||!SR||S.free?1e4:2);paint();
-  if(S.mode==='follow'){const quiet=now-S.lastHit,end=S.tr.line>=S.tr.lines.length-1;if(end&&quiet>12000&&!S.free)listen('Ready for the next song');else if(SR&&!S.free&&quiet>45000)listen('Listening')}},200);
+  if(liveKey!==h.v){liveKey=h.v;liveNow=null;$('lcapo').textContent=capoName(h.capo);$('lkey').textContent='You are singing in '+NAME[h.key.r]+(h.key.m?' minor':'')+'. '+(h.capo===h.best?'These chords fit:':'Easiest with '+capoName(h.best).toLowerCase()+'.');$('lset').innerHTML=h.set.map(chip).join('')}
+  if(h.now&&liveNow!==h.now){liveNow=h.now;$('nown').textContent=h.now.name;$('nown').classList.toggle('long',h.now.name.length>3);$('nowd').innerHTML=diagram(h.now.frets);for(const c of $('lset').children)c.classList.toggle('on',c.dataset.c===h.now.name)}},120);
+setInterval(()=>{if(!S.tr||(S.mode!=='follow'&&S.mode!=='demo'))return;const now=performance.now();S.tr.tick(now,S.mode==='demo'||!SR||S.free||S.audio&&now-S.lastHit<30000?1e4:2);
+  if(S.audio&&!S.free&&S.tr.anchor&&now-mic.voiceAt>5000)S.tr.anchor.at+=200; paint(); // wait with the singers
+  if(S.mode==='follow'){const quiet=now-S.lastHit,end=S.tr.line>=S.tr.lines.length-1;if(end&&quiet>12000&&!S.free)listen('Ready for the next song');else if(!S.audio&&SR&&!S.free&&quiet>45000)listen('Listening')}},200);
 
 // ---------- Demo: a hymn from 1779, arranged by hand ----------
 const DEMO={id:-1,trackName:'Amazing Grace',artistName:'John Newton, 1779',syncedLyrics:['Amazing grace, how sweet the sound','That saved a wretch like me','I once was lost, but now am found','Was blind, but now I see',"'Twas grace that taught my heart to fear",'And grace my fears relieved','How precious did that grace appear','The hour I first believed','Through many dangers, toils and snares','I have already come',"'Tis grace hath brought me safe thus far",'And grace will lead me home'].map((t,i)=>`[00:${String(i*4).padStart(2,'0')}.00] ${t}`).join('\n')};
@@ -612,7 +679,7 @@ async function demo(){
 const awake=async()=>{try{await navigator.wakeLock?.request('screen')}catch{}};
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&S.mode!=='idle')awake()});
 $('start').onclick=()=>{if(preview){$('heard').textContent='The microphone works on the hosted copy. Play the demo to see it here.';return}awake();listen()};
-$('demo').onclick=()=>{awake();demo()};$('wrong').onclick=wrong;$('cm').onclick=()=>capo(-1);$('cp').onclick=()=>capo(1);
+$('demo').onclick=()=>{awake();demo()};$('wrong').onclick=wrong;$('cm').onclick=()=>capo(-1);$('cp').onclick=()=>capo(1);$('lm').onclick=()=>liveCapo(-1);$('lp').onclick=()=>liveCapo(1);
 $('setb').onclick=$('addkey').onclick=()=>$('set').showModal();
 const size=()=>document.body.style.setProperty('--z',cfg.size);
 $('key').value=cfg.key;$('tav').value=cfg.tav;$('lang').value=cfg.lang;$('size').value=cfg.size;size();

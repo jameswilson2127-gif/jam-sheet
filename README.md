@@ -29,6 +29,8 @@ Everything is in `index.html`. There is no build step and no server.
 - **Live chords:** the sung notes give the key, then the app keeps picking the easy chord that fits the last few notes. They fit the melody and may differ from the record.
 - **Lyrics:** [LRCLIB](https://lrclib.net), a free community database
 - **Song chords:** a web search ([Tavily](https://tavily.com) or [Exa](https://exa.ai), no key needed for light use) looks for a chord sheet. Open-chord sheets are used as written with their capo; others are converted to open shapes. The sheet is linked under the lyrics. If none lines up, Gemini works the chords out.
-- **Following the singing:** the browser's own speech recognition, matched against the lyrics
+- **Following the singing:** with a Gemini key the mic stays on, and a short clip every 10 seconds or so checks the place in the song or catches a new one. Without a key it uses the browser's speech recognition.
+- **Noise:** the app learns the room's background sound and removes steady noise before recognition.
+- **Capo:** the − and + buttons keep the sound the same and change the chord shapes.
 
 Lyrics are fetched while the app runs and are not stored in this repo. The built-in demo is "Amazing Grace" (1779).
