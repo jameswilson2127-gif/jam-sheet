@@ -319,7 +319,7 @@ async function web(query,n=6,full=true){ // two services, since either can be li
       else{note('Tavily '+res.status+': '+JSON.stringify(j.detail||j.error||j).slice(0,100)); tavOff=Date.now()+900e3}
     }catch(e){note('Tavily: '+e.message); tavOff=Date.now()+900e3}}
   try{const a=await exa.search(query,n); note('search by Exa: '+a.length+' pages');
-    if(full) await Promise.all(a.slice(0,5).map(async x=>{x.raw_content=await exa.page(x.url).catch(e=>{note('page '+host(x.url)+': '+e.message);return x.content})})); return a
+    if(full) for(const x of a) x.more=()=>exa.page(x.url); return a
   }catch(e){note('Exa: '+e.message);return []}
 }
 const exa={id:0,tools:null,
@@ -336,10 +336,11 @@ const host=u=>{try{return new URL(u).hostname.replace(/^(www|tabs|m)\./,'')}catc
 async function webChords(song){
   const texts=song.lines.map(l=>l.text), who=/genius|unknown|various/i.test(song.artist)?'':song.artist.split(/,|&| feat/)[0]; let best=null, raw=null;
   for(const q of [`${cleanT(song.title)} ${who} guitar chords with lyrics capo`,`${cleanT(song.title)} easy open chords`]){
-    for(const x of await web(q)){const text=x.raw_content||x.content||'', c=sheetChords(text,texts), tokens=(text.match(new RegExp('(?:^|[\\s\\[(])'+CH+'(?=[\\s\\])]|$)','g'))||[]).length;
+    const pages=await web(q), more=pages.filter(x=>x.more); for(const x of pages){const text=x.raw_content||x.content||'', c=sheetChords(text,texts), tokens=(text.match(new RegExp('(?:^|[\\s\\[(])'+CH+'(?=[\\s\\])]|$)','g'))||[]).length;
       note('sheet '+host(x.url)+': '+(c?Math.round(c.cover*100)+'% of lines, '+(c.sheet.easy?'open chords':'hard chords')+', capo '+c.sheet.capo:tokens+' chord marks, not lined up'));
       if(c&&c.cover>=.3&&c.ok>=3){const v=c.cover+(c.sheet.easy?.25:0)+(c.sheet.capo&&c.sheet.easy?.05:0); if(!best||v>best.v) best={v,c,x}}
-      if(tokens>15&&tsim(cleanT(song.title),x.title)>.6&&(!raw||tokens>raw.tokens)) raw={tokens,x,text}}
+      if(tokens>15&&tsim(cleanT(song.title),x.title)>.6&&(!raw||tokens>raw.tokens)) raw={tokens,x,text};
+      if(x===pages.at(-1)&&more.length&&(!best||best.c.cover<.6)) for(const y of more.splice(0,2)) try{pages.push({...y,raw_content:await y.more(),more:null})}catch(e){note('page '+host(y.url)+': '+e.message)}}
     if(best) break;
   }
   if(best&&best.c.cover>=.55||!cfg.key||!raw) return best?{...best.c,src:best.x.url}:null;
