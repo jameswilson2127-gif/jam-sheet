@@ -24,7 +24,7 @@ Settings → Pages → Deploy from a branch → `main`, folder `/ (root)`. On a 
 
 Everything is in `index.html`. There is no build step and no server.
 
-- **Identifying the song:** audio clips go to Gemini for the words and several guesses. If none is proven, Gemini searches the web for the words, then AudD searches by sung line and by tune. A song is shown when its real lyrics fit what was heard, or when repeated guesses agree.
+- **Identifying the song:** each clip goes to Google's speech-to-text model and a small Gemini model, with larger ones kept for hard clips so a free key lasts longer. Guesses are checked against the real lyrics. An unproven match is marked "Best guess".
 - **Lyrics:** [LRCLIB](https://lrclib.net), a free community database
 - **Chords:** written by Gemini, then moved in code to the easiest open shapes with a capo suggestion. Some will be wrong.
 - **Following the singing:** the browser's own speech recognition, matched against the lyrics
