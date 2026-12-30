@@ -82,8 +82,8 @@ details{margin-top:16px}summary{font-weight:600;min-height:44px;align-content:ce
 <dialog id="set"><h2>Setup</h2>
 <label for="key">Gemini API key</label><input id="key" type="password" autocomplete="off" spellcheck="false">
 <p>Finds the song, its lyrics and its own chords. Stays in this browser. Get one at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>. Without it you still get chords that fit your singing, but lyrics only rarely.</p>
-<label for="tav">Tavily search key (optional)</label><input id="tav" type="password" autocomplete="off" spellcheck="false">
-<p>Chord sheets are found by web search. That works without a key for about 30 searches an hour. A free key from <a href="https://app.tavily.com" target="_blank" rel="noopener">app.tavily.com</a> gives 1,000 a month.</p>
+<label for="tav">Search key (optional)</label><input id="tav" type="password" autocomplete="off" spellcheck="false">
+<p>Chord sheets are found by web search, which allows a few songs in a row without a key. If it is often busy, paste a free key from <a href="https://dashboard.exa.ai" target="_blank" rel="noopener">Exa</a> or <a href="https://app.tavily.com" target="_blank" rel="noopener">Tavily</a>.</p>
 <label for="lang">Mostly singing in</label><select id="lang"><option value="hi-IN">Hindi</option><option value="en-IN">English</option><option value="pa-IN">Punjabi</option><option value="ur-IN">Urdu</option><option value="bn-IN">Bengali</option><option value="mr-IN">Marathi</option><option value="ta-IN">Tamil</option><option value="te-IN">Telugu</option></select>
 <label for="size">Lyric size</label><select id="size"><option value=".8">Small</option><option value="1">Normal</option><option value="1.25">Large</option><option value="1.5">Extra large</option></select>
 <label for="q">Pick a song yourself</label><div class="row"><input id="q" placeholder="Song name, or a line from it"><button id="qb">Search</button></div><div id="found"></div>
@@ -313,17 +313,18 @@ const cleanT=t=>String(t||'').replace(/\s*[([].*?[)\]]/g,'').trim();
 // ---------- Web search (Tavily): chord sheets, and songs from the words heard ----------
 let tavOff=0;
 async function web(query,n=6,full=true){ // two services, since either can be limited or blocked on a given connection
-  if(tavOff<Date.now()){ const h={'content-type':'application/json'}; if(cfg.tav) h.authorization='Bearer '+cfg.tav; else h['X-Tavily-Access-Mode']='keyless';
+  web.limited=false; const tk=/^tvly-/.test(cfg.tav);
+  if(tavOff<Date.now()&&(tk||!cfg.tav)){ const h={'content-type':'application/json'}; if(tk) h.authorization='Bearer '+cfg.tav; else h['X-Tavily-Access-Mode']='keyless';
     try{const res=await fetch('https://api.tavily.com/search',{method:'POST',headers:h,signal:AbortSignal.timeout(20000),body:JSON.stringify({query,max_results:n,include_raw_content:full?'text':false})}), j=await res.json().catch(()=>({}));
       if(res.ok){note('search by Tavily: '+(j.results||[]).length+' pages'); if(j.results?.length) return j.results.filter(x=>/^https?:/.test(x.url))}
       else{note('Tavily '+res.status+': '+JSON.stringify(j.detail||j.error||j).slice(0,100)); tavOff=Date.now()+900e3}
     }catch(e){note('Tavily: '+e.message); tavOff=Date.now()+900e3}}
   try{const a=await exa.search(query,n); note('search by Exa: '+a.length+' pages');
     if(full) for(const x of a) x.more=()=>exa.page(x.url); return a
-  }catch(e){note('Exa: '+e.message);return []}
+  }catch(e){note('Exa: '+e.message);web.limited=/429|limit/i.test(e.message);return []}
 }
 const exa={id:0,tools:null,
-  async rpc(method,params){const res=await fetch('https://mcp.exa.ai/mcp',{method:'POST',headers:{'content-type':'application/json',accept:'application/json, text/event-stream'},signal:AbortSignal.timeout(25000),body:JSON.stringify({jsonrpc:'2.0',id:++this.id,method,params})}), t=await res.text();
+  async rpc(method,params){const res=await fetch('https://mcp.exa.ai/mcp',{method:'POST',headers:{'content-type':'application/json',accept:'application/json, text/event-stream',...(cfg.tav&&!/^tvly-/.test(cfg.tav)?{'x-api-key':cfg.tav}:{})},signal:AbortSignal.timeout(25000),body:JSON.stringify({jsonrpc:'2.0',id:++this.id,method,params})}), t=await res.text();
     const all=/^\s*\{/.test(t)?[t]:t.split(/\r?\n/).filter(l=>l.startsWith('data:')).map(l=>l.slice(5)); let j={}; for(const x of all) try{const q=JSON.parse(x);if(q.result||q.error)j=q}catch{}
     if(!res.ok||j.error) throw Error(res.status+' '+(j.error?.message||'').slice(0,100)); return j.result||{}},
   async call(name,args){const q=await this.rpc('tools/call',{name,arguments:args}), t=(q.content||[]).map(c=>c.text||'').join('\n'); if(q.isError) throw Error(t.slice(0,100)); return t},
@@ -341,7 +342,7 @@ async function webChords(song){
       if(c&&c.cover>=.3&&c.ok>=3){const v=c.cover+(c.sheet.easy?.25:0)+(c.sheet.capo&&c.sheet.easy?.05:0); if(!best||v>best.v) best={v,c,x}}
       if(tokens>15&&tsim(cleanT(song.title),x.title)>.6&&(!raw||tokens>raw.tokens)) raw={tokens,x,text};
       if(x===pages.at(-1)&&more.length&&(!best||best.c.cover<.6)) for(const y of more.splice(0,2)) try{pages.push({...y,raw_content:await y.more(),more:null})}catch(e){note('page '+host(y.url)+': '+e.message)}}
-    if(best) break;
+    if(best||web.limited) break;
   }
   if(best&&best.c.cover>=.55||!cfg.key||!raw) return best?{...best.c,src:best.x.url}:null;
   try{ // layout too messy to read by rule: let Gemini line it up
@@ -546,14 +547,16 @@ async function open(rec,heard,lang,at){ const tag=S.guess?'Best guess · ':''; S
   if(!S.tr.anchor&&S.tr.timed&&!SR) S.tr.anchor={t:S.tr.lines[0].t,at:now};
   view(); paint(true); say(tag+S.song.artist); if(SR) mic.off();
   const L=/^[a-z]{2,3}(-|$)/i.test(lang||'')?lang:hit?.lang; ear.start(scriptLang(S.song.lines,L),words);
+  const save=()=>{const m=store.get('songs',{}); delete m[rec.id]; m[rec.id]={rec,chords:S.song?.id===rec.id?S.song.chords:null,lang:L}; const ks=Object.keys(m); if(ks.length>40) delete m[ks[0]]; store.set('songs',m);};
   const song=S.song, tell=t=>{if(S.song===song)say(tag+song.artist+(t?' · '+t:''))};
   if(!song.chords?.sheet&&!song.tried){song.tried=true; tell('finding a chord sheet');
-    const c=await webChords(song).catch(e=>{note('chord search: '+e.message);return null}); if(c) song.chords=c;
+    const look=async()=>{const c=await webChords(song).catch(e=>{note('chord search: '+e.message);return null}); if(c) song.chords=c; return c||!web.limited};
+    if(!await look()) (async()=>{for(const t of [40,70,120]){await wait(t*1000); if(S.song!==song) return; if(await look()){if(song.chords?.sheet&&S.song===song){layout();paint(true);tell('');save()}return}}})();
     if(!song.chords&&cfg.key){tell('no sheet found, working out chords');
       for(let n=0;n<2&&!song.chords&&S.song===song;n++) try{song.chords=await getChords(song)}catch(e){note('chords: '+e.message);if(!n)await wait(4000)}}
     if(S.song!==song) return; if(song.chords){layout();paint(true)}}
-  tell(song.chords?song.chords.sheet?'':'chords worked out by AI':'no chord sheet found');
-  const m=store.get('songs',{}); delete m[rec.id]; m[rec.id]={rec,chords:S.song?.id===rec.id?S.song.chords:null,lang:L}; const ks=Object.keys(m); if(ks.length>40) delete m[ks[0]]; store.set('songs',m);
+  tell(song.chords?song.chords.sheet?'':'chords worked out by AI':web.limited?'free chord search is busy, trying again shortly':'no chord sheet found');
+  save();
 }
 function words(text,final){
   if(S.mode!=='follow') return; const w=text.toLowerCase().trim(), now=performance.now();

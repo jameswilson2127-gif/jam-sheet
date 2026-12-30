@@ -11,7 +11,7 @@ With a Gemini key it also looks up the song and shows its lyrics with that song'
 
 Say "next song" or "wrong song" to change song without touching the screen.
 
-A free Tavily key in Setup is optional and raises the search limit.
+A free Exa or Tavily key in Setup is optional and raises the search limit.
 
 Without a Gemini key you still get chords, but lyrics only rarely.
 
@@ -28,7 +28,7 @@ Everything is in `index.html`. There is no build step and no server.
 - **Identifying the song:** each clip goes to Google's speech-to-text model and a small Gemini model, with larger ones kept for hard clips so a free key lasts longer. Guesses are checked against the real lyrics. An unproven match is marked "Best guess".
 - **Live chords:** the sung notes give the key, then the app keeps picking the easy chord that fits the last few notes. They fit the melody and may differ from the record.
 - **Lyrics:** [LRCLIB](https://lrclib.net), a free community database
-- **Song chords:** a web search ([Tavily](https://tavily.com), no key needed for light use) looks for a chord sheet. Open-chord sheets are used as written with their capo; others are converted to open shapes. The sheet is linked under the lyrics. If none lines up, Gemini works the chords out.
+- **Song chords:** a web search ([Tavily](https://tavily.com) or [Exa](https://exa.ai), no key needed for light use) looks for a chord sheet. Open-chord sheets are used as written with their capo; others are converted to open shapes. The sheet is linked under the lyrics. If none lines up, Gemini works the chords out.
 - **Following the singing:** the browser's own speech recognition, matched against the lyrics
 
 Lyrics are fetched while the app runs and are not stored in this repo. The built-in demo is "Amazing Grace" (1779).
