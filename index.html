@@ -312,12 +312,26 @@ function fit(heard,rec){
 const cleanT=t=>String(t||'').replace(/\s*[([].*?[)\]]/g,'').trim();
 // ---------- Web search (Tavily): chord sheets, and songs from the words heard ----------
 let tavOff=0;
-async function web(query,n=6){
-  if(tavOff>Date.now()) return []; const h={'content-type':'application/json'}; if(cfg.tav) h.authorization='Bearer '+cfg.tav; else h['X-Tavily-Access-Mode']='keyless';
-  const res=await fetch('https://api.tavily.com/search',{method:'POST',headers:h,signal:AbortSignal.timeout(25000),body:JSON.stringify({query,max_results:n,include_raw_content:'text'})}), j=await res.json().catch(()=>({}));
-  if(!res.ok){note('web search '+res.status+': '+JSON.stringify(j.detail||j.error||j).slice(0,120)); if(res.status===429||res.status===432) tavOff=Date.now()+900e3; return []}
-  return (j.results||[]).filter(x=>/^https?:/.test(x.url));
+async function web(query,n=6,full=true){ // two services, since either can be limited or blocked on a given connection
+  if(tavOff<Date.now()){ const h={'content-type':'application/json'}; if(cfg.tav) h.authorization='Bearer '+cfg.tav; else h['X-Tavily-Access-Mode']='keyless';
+    try{const res=await fetch('https://api.tavily.com/search',{method:'POST',headers:h,signal:AbortSignal.timeout(20000),body:JSON.stringify({query,max_results:n,include_raw_content:full?'text':false})}), j=await res.json().catch(()=>({}));
+      if(res.ok){note('search by Tavily: '+(j.results||[]).length+' pages'); if(j.results?.length) return j.results.filter(x=>/^https?:/.test(x.url))}
+      else{note('Tavily '+res.status+': '+JSON.stringify(j.detail||j.error||j).slice(0,100)); tavOff=Date.now()+900e3}
+    }catch(e){note('Tavily: '+e.message); tavOff=Date.now()+900e3}}
+  try{const a=await exa.search(query,n); note('search by Exa: '+a.length+' pages');
+    if(full) await Promise.all(a.slice(0,5).map(async x=>{x.raw_content=await exa.page(x.url).catch(e=>{note('page '+host(x.url)+': '+e.message);return x.content})})); return a
+  }catch(e){note('Exa: '+e.message);return []}
 }
+const exa={id:0,tools:null,
+  async rpc(method,params){const res=await fetch('https://mcp.exa.ai/mcp',{method:'POST',headers:{'content-type':'application/json',accept:'application/json, text/event-stream'},signal:AbortSignal.timeout(25000),body:JSON.stringify({jsonrpc:'2.0',id:++this.id,method,params})}), t=await res.text();
+    const all=/^\s*\{/.test(t)?[t]:t.split(/\r?\n/).filter(l=>l.startsWith('data:')).map(l=>l.slice(5)); let j={}; for(const x of all) try{const q=JSON.parse(x);if(q.result||q.error)j=q}catch{}
+    if(!res.ok||j.error) throw Error(res.status+' '+(j.error?.message||'').slice(0,100)); return j.result||{}},
+  async call(name,args){const q=await this.rpc('tools/call',{name,arguments:args}), t=(q.content||[]).map(c=>c.text||'').join('\n'); if(q.isError) throw Error(t.slice(0,100)); return t},
+  async search(query,n){const t=await this.call('web_search_exa',{query,numResults:n});
+    return t.split(/(?=^Title:)/m).map(b=>({title:/^Title:\s*(.*)/m.exec(b)?.[1]||'',url:/^URL:\s*(\S+)/m.exec(b)?.[1]||'',content:b})).filter(x=>/^https?:/.test(x.url))},
+  async page(url){ // the page tool's argument names have changed before, so read them from the service
+    this.tools||=(await this.rpc('tools/list',{}).catch(()=>({}))).tools||[]; const P=this.tools.find(t=>t.name==='web_fetch_exa')?.inputSchema?.properties||{urls:{type:'array'}}, a={};
+    if(P.urls) a.urls=[url]; else a.url=url; for(const k of ['maxCharacters','max_characters']) if(P[k]) a[k]=12000; return this.call('web_fetch_exa',a)}};
 const host=u=>{try{return new URL(u).hostname.replace(/^(www|tabs|m)\./,'')}catch{return''}};
 async function webChords(song){
   const texts=song.lines.map(l=>l.text), who=/genius|unknown|various/i.test(song.artist)?'':song.artist.split(/,|&| feat/)[0]; let best=null, raw=null;
@@ -339,7 +353,7 @@ async function webChords(song){
 let wordsAt=0;
 async function webWords(words){ // which song has these words? page titles are the candidates, checked later against real lyrics
   if(words.split(/\s+/).length<4||Date.now()-wordsAt<25000) return []; wordsAt=Date.now(); const out=[];
-  for(const x of await web(`"${roman(words).split(/\s+/).slice(-14).join(' ')}" song lyrics`,6)){
+  for(const x of await web(`"${roman(words).split(/\s+/).slice(-14).join(' ')}" song lyrics`,6,false)){
     const parts=x.title.replace(/\b(lyrics?|chords?|guitar|tabs?|official|video|song|full|audio|english|translation|meaning|hindi|with|easy|genius|spotify|youtube|jiosaavn|gaana)\b/gi,' ').split(/\s[-–—|•:~]\s|\||\bby\b|\bfrom\b/i).map(t=>cleanT(t).replace(/\s+/g,' ').replace(/^[\W_]+|[\W_]+$/g,'')).filter(t=>t.length>1);
     parts.slice(0,3).forEach((t,i)=>out.push({title:t,artist:parts.filter((_,k)=>k!==i).join(' '),c:.2,src:'line'}))}
   note('web words: '+out.slice(0,5).map(x=>x.title).join(' / ')); return out;
